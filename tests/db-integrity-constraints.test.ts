@@ -293,3 +293,19 @@ describe('the API states the reserve rule itself', () => {
     expect(res.status).toBe(201);
   });
 });
+
+describe('the settings API refuses a number the database cannot store', () => {
+  // The columns are 4-byte integers. A larger value used to reach PostgreSQL and fail there, a 500
+  // to the admin; the schema now states the limit, so it is a 400 naming the setting.
+  it('PUT /settings: an hours value past the column limit names the setting', async () => {
+    const res = await request(app).put(api('/settings')).set(auth(w.admin.token)).send({ reviewTimeoutHours: 3_000_000_000 });
+    expect(res.status).toBe(400);
+    expect(resError(res).details).toHaveProperty('reviewTimeoutHours');
+  });
+
+  it('PUT /settings: a price setting past the platform money limit names the setting', async () => {
+    const res = await request(app).put(api('/settings')).set(auth(w.admin.token)).send({ minListingPrice: 2_100_000_000 });
+    expect(res.status).toBe(400);
+    expect(resError(res).details).toHaveProperty('minListingPrice');
+  });
+});
