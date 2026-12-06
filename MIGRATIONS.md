@@ -49,11 +49,12 @@ draining. The migration must accept what the old code writes.
 deployed code could write was already in the enum (checked against the full git history). Do not
 rely on that. When it cannot be shown, split the change.
 
-**Contract steps still to do.** Remove an entry only in the PR that does the step.
+**Contract steps still to do.** None open. When an expand step leaves one, list it here (what
+was expanded, what is left, and when it can go), and remove the entry in the PR that does it.
 
-| Expanded in | Still to do | When |
-|---|---|---|
-| `20261207120000_transaction_previous_winner` (DB concepts review F2). Code moved to the table and the array copied again in `20261207130000_previous_winner_recopy`; the field is `@ignore` | Drop the column `AuctionTransaction.previousWinnerIds` and remove the field from `schema.prisma` | Once `20261207130000` is live in production. Not in the same deploy: the API still running from before selects the column until then |
+The last one, for the record: `AuctionTransaction.previousWinnerIds` (DB concepts review F2) moved
+to `TransactionPreviousWinner` in three deploys. `20261207120000` added the table and wrote both.
+`20261207130000` stopped using the array (`@ignore`) and copied again. `20261207140000` dropped it.
 
 ## What Prisma cannot see
 

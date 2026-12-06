@@ -5,9 +5,8 @@
  * no foreign key, so nothing made sure the ids were real users. TransactionPreviousWinner holds one
  * row per person, in order, with a foreign key to the sale and to the user.
  *
- * The array is no longer read or written: the field is @ignore in the schema, so Prisma Client
- * never selects it, and the next PR drops the column. The test at the end drops it inside a
- * transaction that is rolled back, to show the code already works without it.
+ * The array is gone: it was moved out in three deploys (MIGRATIONS.md, expand then contract), the
+ * last of which dropped the column.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -121,27 +120,14 @@ describe('the database keeps the list honest', () => {
   });
 });
 
-describe('nothing reads the old array any more', () => {
-  // What the next PR's migration does, tried here in a transaction that is always rolled back:
-  // drop the column, then read sales the way the app does. A read that still asked for the column
-  // would fail with "column does not exist"; @ignore keeps Prisma Client from asking.
-  it('reads a sale, with its earlier winners, once the column is gone', async () => {
-    await prisma.transactionPreviousWinner.create({
-      data: { transactionId: w.transactionId, userId: w.otherBuyer.id, position: 1 },
-    });
-    const rollback = new Error('rollback');
-    let seen: unknown;
-    const attempt = prisma.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe(`ALTER TABLE "AuctionTransaction" DROP COLUMN "previousWinnerIds"`);
-      const sales = await tx.auctionTransaction.findMany({
-        where: { id: w.transactionId },
-        include: { previousWinners: { orderBy: { position: 'asc' }, select: { userId: true } } },
-      });
-      await tx.auction.findUniqueOrThrow({ where: { id: w.closedAuctionId }, include: { transactions: true } });
-      seen = sales[0]?.previousWinners;
-      throw rollback;
-    });
-    await expect(attempt).rejects.toBe(rollback);
-    expect(seen).toEqual([{ userId: w.otherBuyer.id }]);
+describe('the old array is gone', () => {
+  it('AuctionTransaction has no previousWinnerIds column', async () => {
+    const columns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+      `SELECT column_name AS name FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'AuctionTransaction'`,
+    );
+    const names = columns.map((c) => c.name);
+    expect(names).toContain('winnerId');
+    expect(names).not.toContain('previousWinnerIds');
   });
 });
