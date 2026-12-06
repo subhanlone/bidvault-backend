@@ -122,6 +122,36 @@ describe('closeAuction', () => {
     expect(Math.abs(sale!.paymentDueAt!.getTime() - (Date.now() + paymentDeadlineHours * 60 * 60 * 1000))).toBeLessThan(60_000);
   });
 
+  // The reserve is read under the close's row lock, not before it. A reserve lowered by a
+  // transaction that holds the lock when the close starts (lowerReserve commits just as the auction
+  // ends) is the reserve the close must judge by; the read before the lock still sees the old one.
+  it('judges the reserve as it stands once it holds the lock', async () => {
+    const id = await endingAuction({ reservePrice: 8_000, topBid: 6_000 });
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let locked!: () => void;
+    const holding = new Promise<void>((resolve) => { locked = resolve; });
+    const lowering = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Auction" WHERE id = ${id} FOR UPDATE`;
+      await tx.auction.update({ where: { id }, data: { reservePrice: 6_000 } });
+      locked();
+      await gate;
+    }, { timeout: 20_000 });
+    await holding;
+
+    const closing = closeAuction(id);
+    // Long enough for the close to make its unlocked read and then queue on the lock.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    release();
+    await lowering;
+    const result = await closing;
+
+    expect(result).toMatchObject({ reserveMet: true, sold: true });
+    expect((await reload(id)).reserveMet).toBe(true);
+    expect(await transactionFor(id)).toMatchObject({ finalAmount: 6_000 });
+  });
+
   // ---- BV-018 ---------------------------------------------------------------------------
 
   it('skips a bid whose buyer has been anonymised and awards the next real bidder', async () => {

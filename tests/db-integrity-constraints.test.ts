@@ -188,15 +188,12 @@ describe('Money and ratings', () => {
     await expectRefusedBy(prisma.sellerReview.create({ data: { ...review, stars: 0 } }), 'SellerReview_stars_check');
   });
 
-  it('refuses platform settings that would switch a rule off', async () => {
-    await expectRefusedBy(
-      prisma.platformSetting.upsert({
-        where: { id: 'singleton' },
-        create: { minListingPrice: 0 },
-        update: { minListingPrice: 0 },
-      }),
-      'PlatformSetting_values_check',
-    );
+  it('refuses platform settings that would switch a rule off, naming the setting', async () => {
+    const setting = (data: Record<string, number>) =>
+      prisma.platformSetting.upsert({ where: { id: 'singleton' }, create: data, update: data });
+    await expectRefusedBy(setting({ minListingPrice: 0 }), 'PlatformSetting_minListingPrice_check');
+    await expectRefusedBy(setting({ shipByHours: 0 }), 'PlatformSetting_shipByHours_check');
+    await expectRefusedBy(setting({ sellerGraduationSales: -1 }), 'PlatformSetting_sellerGraduationSales_check');
   });
 });
 
@@ -210,7 +207,7 @@ describe('User e-mail', () => {
 
 describe('records are not deleted as a side effect (F5)', () => {
   it('refuses to delete an auction that has a sale', async () => {
-    await expect(prisma.auction.delete({ where: { id: w.closedAuctionId } })).rejects.toThrow();
+    await expect(prisma.auction.delete({ where: { id: w.closedAuctionId } })).rejects.toThrow('AuctionTransaction_auctionId_fkey');
     await expect(prisma.auctionTransaction.findUnique({ where: { id: w.transactionId } })).resolves.not.toBeNull();
   });
 
@@ -218,8 +215,41 @@ describe('records are not deleted as a side effect (F5)', () => {
     await prisma.sellerReview.create({
       data: { transactionId: w.transactionId, auctionId: w.closedAuctionId, buyerId: w.buyer.id, sellerId: w.seller.id, stars: 5 },
     });
-    await expect(prisma.auctionTransaction.delete({ where: { id: w.transactionId } })).rejects.toThrow();
+    await expect(prisma.auctionTransaction.delete({ where: { id: w.transactionId } })).rejects.toThrow('SellerReview_transactionId_fkey');
     await expect(prisma.sellerReview.count({ where: { transactionId: w.transactionId } })).resolves.toBe(1);
+  });
+
+  // The live auction has one bid and no sale: before, deleting it silently took the bid history.
+  it('refuses to delete an auction that has bids', async () => {
+    await expect(prisma.auction.delete({ where: { id: w.liveAuctionId } })).rejects.toThrow('Bid_auctionId_fkey');
+    await expect(prisma.bid.count({ where: { auctionId: w.liveAuctionId } })).resolves.toBe(1);
+  });
+});
+
+describe('hand-written CHECKs survive the migrations Prisma generates', () => {
+  // Prisma removes an enum value by creating "<Enum>_new", converting the column with USING and
+  // dropping the old type (as 20260905072557_phase6_auction_cancelled_payment_deadline did). A CHECK
+  // that compares status with an enum-typed literal makes that conversion fail with "operator does
+  // not exist". Run the same statements in a transaction that is always rolled back.
+  it('lets AuctionStatus be recreated the way Prisma does it', async () => {
+    const rollback = new Error('rollback');
+    const attempt = prisma.$transaction(async (tx) => {
+      const labels = await tx.$queryRawUnsafe<Array<{ l: string }>>(
+        `SELECT e.enumlabel AS l FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+         WHERE t.typname = 'AuctionStatus' ORDER BY e.enumsortorder`,
+      );
+      const list = labels.map((r) => `'${r.l}'`).join(', ');
+      await tx.$executeRawUnsafe(`CREATE TYPE "AuctionStatus_new" AS ENUM (${list})`);
+      await tx.$executeRawUnsafe(`ALTER TABLE "Auction" ALTER COLUMN "status" DROP DEFAULT`);
+      await tx.$executeRawUnsafe(
+        `ALTER TABLE "Auction" ALTER COLUMN "status" TYPE "AuctionStatus_new" USING ("status"::text::"AuctionStatus_new")`,
+      );
+      await tx.$executeRawUnsafe(`ALTER TYPE "AuctionStatus" RENAME TO "AuctionStatus_old"`);
+      await tx.$executeRawUnsafe(`ALTER TYPE "AuctionStatus_new" RENAME TO "AuctionStatus"`);
+      await tx.$executeRawUnsafe(`DROP TYPE "AuctionStatus_old"`);
+      throw rollback;
+    });
+    await expect(attempt).rejects.toBe(rollback);
   });
 });
 
@@ -261,5 +291,21 @@ describe('the API states the reserve rule itself', () => {
   it('a reserve above the starting price is still accepted', async () => {
     const res = await request(app).post(api('/listings')).set(auth(w.seller.token)).send(submission({ reservePrice: 4_000 }));
     expect(res.status).toBe(201);
+  });
+});
+
+describe('the settings API refuses a number the database cannot store', () => {
+  // The columns are 4-byte integers. A larger value used to reach PostgreSQL and fail there, a 500
+  // to the admin; the schema now states the limit, so it is a 400 naming the setting.
+  it('PUT /settings: an hours value past the column limit names the setting', async () => {
+    const res = await request(app).put(api('/settings')).set(auth(w.admin.token)).send({ reviewTimeoutHours: 3_000_000_000 });
+    expect(res.status).toBe(400);
+    expect(resError(res).details).toHaveProperty('reviewTimeoutHours');
+  });
+
+  it('PUT /settings: a price setting past the platform money limit names the setting', async () => {
+    const res = await request(app).put(api('/settings')).set(auth(w.admin.token)).send({ minListingPrice: 2_100_000_000 });
+    expect(res.status).toBe(400);
+    expect(resError(res).details).toHaveProperty('minListingPrice');
   });
 });

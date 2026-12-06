@@ -50,15 +50,18 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
     // BV-036: bidCount is read here, under the lock, rather than from the pre-transaction read
     // at the top of the function -- a bid landing in the window between that read and this lock
     // must not be missing from the count the seller's email reports.
-    const [locked] = await tx.$queryRaw<Array<{ status: string; bidCount: number }>>`
-      SELECT status, "bidCount" FROM "Auction" WHERE id = ${auction.id} FOR UPDATE
+    // The reserve is read here too, not taken from that earlier read: a seller's lowerReserve that
+    // holds this lock when the close starts (it commits just as the auction ends) has changed it,
+    // and the close must judge the bids against the reserve that is actually in force.
+    const [locked] = await tx.$queryRaw<Array<{ status: string; bidCount: number; reservePrice: number | null }>>`
+      SELECT status, "bidCount", "reservePrice" FROM "Auction" WHERE id = ${auction.id} FOR UPDATE
     `;
     // Only a live auction is closed. A CANCELLED one must stay cancelled: its close job can outlive
     // the cancel (the job is removed only after the cancel commits, and that removal can fail), and
     // a job already running when the cancel happens waits here on the row lock and then sees the
     // cancel. Closing it anyway turned a cancelled auction into a sale with a winner who owed money.
     if (!locked || locked.status !== 'ACTIVE') {
-      return { alreadyClosed: true, winningBid: null, notifyWinner: false, reserveMet: null, bidCount: 0 };
+      return { alreadyClosed: true, winningBid: null, notifyWinner: false, reserveMet: null, bidCount: 0, reservePrice: null };
     }
 
     // BV-018: buyerId is nullable now (a deleted buyer's bid is anonymised in place, not
@@ -84,8 +87,8 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
     // The reserve is the seller's floor — the create-listing form promises "Auction won't close
     // below this amount". An auction that ends under it closes UNSOLD: no winner is declared and
     // no AuctionTransaction is created, so nothing is ever owed.
-    const reserveMet =
-      auction.reservePrice === null ? null : (winBid?.amount ?? 0) >= auction.reservePrice;
+    const reservePrice = locked.reservePrice;
+    const reserveMet = reservePrice === null ? null : (winBid?.amount ?? 0) >= reservePrice;
 
     await tx.auction.update({
       where: { id: auction.id },
@@ -103,7 +106,7 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
             userId: auction.sellerId,
             type: 'RESERVE_NOT_MET',
             title: 'Auction ended below your reserve',
-            message: `"${auction.title}" ended at PKR ${winBid.amount.toLocaleString()}, below your reserve of PKR ${auction.reservePrice!.toLocaleString()}. The item was not sold.`,
+            message: `"${auction.title}" ended at PKR ${winBid.amount.toLocaleString()}, below your reserve of PKR ${reservePrice!.toLocaleString()}. The item was not sold.`,
           },
           {
             userId: winBid.buyerId,
@@ -147,7 +150,7 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
       }
     }
 
-    return { alreadyClosed: false, winningBid: winBid ?? null, notifyWinner, reserveMet, bidCount: locked.bidCount };
+    return { alreadyClosed: false, winningBid: winBid ?? null, notifyWinner, reserveMet, bidCount: locked.bidCount, reservePrice };
   });
 
   if (txResult.alreadyClosed) {
@@ -169,7 +172,7 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
         { email: auction.seller.email, name: auction.seller.name },
         {
           title: auction.title,
-          reservePrice: auction.reservePrice!,
+          reservePrice: txResult.reservePrice!,
           bidCount: txResult.bidCount,
         },
         { email: winningBid.buyer.email, name: winningBid.buyer.name, amount: winningBid.amount },

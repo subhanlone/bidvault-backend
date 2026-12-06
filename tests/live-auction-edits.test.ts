@@ -218,6 +218,15 @@ describe('lowering the reserve', () => {
     }
   });
 
+  // The database's own rule is reserve >= starting price (Auction_reservePrice_check), not >, so
+  // that this stays possible: tightening that CHECK would turn this 200 into a 500.
+  it('can come down to exactly the starting price', async () => {
+    const res = await setReserve(w.seller.token, 20_000);
+
+    expect(res.status).toBe(200);
+    expect((await live()).reservePrice).toBe(20_000);
+  });
+
   it('cannot go below the starting price', async () => {
     const res = await setReserve(w.seller.token, 19_999);
 

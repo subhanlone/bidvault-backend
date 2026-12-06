@@ -123,14 +123,16 @@ buyerName, timestamp } }` — the bid is nested, not at the top level.
 2. `npm install`
 3. Start PostgreSQL and Redis.
 4. `npm run prisma:generate`
-5. `npx prisma db push` — use this locally. Do **not** run `prisma migrate dev`
-   against Railway; it is interactive and fails there.
+5. `npx prisma migrate deploy` — applies the migrations, including the CHECK
+   constraints that `prisma db push` cannot create (see [MIGRATIONS.md](./MIGRATIONS.md)).
+   Do **not** run `prisma migrate dev` against Railway; it is interactive and fails there.
 6. `npm run prisma:seed` (optional)
 7. `npm run dev` — API on `http://localhost:4000`
 8. `npm run dev:worker` — lifecycle worker
 
 Production migrations apply on their own: `npm start` runs
-`prisma migrate deploy` before booting.
+`prisma migrate deploy` before booting, so a migration that fails keeps the API
+down. Read [MIGRATIONS.md](./MIGRATIONS.md) before writing one.
 
 ## Notes
 

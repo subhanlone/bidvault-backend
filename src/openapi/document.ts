@@ -455,7 +455,13 @@ const documentInput = {
     // /auctions/{auctionId} and only to the auction's own seller (everyone else still gets just
     // reserveMet). SellerItem.auction gains `minIncrement` and an optional `reservePrice`, the
     // auction's own (SellerItem.listing keeps the approved values).
-    version: '14.2.0',
+    //
+    // 14.3.0, 2026-12-06, minor (the document catching up): UpdateSettingsRequest states a maximum for
+    // maxBidIncrement and minListingPrice (2,000,000,000, the platform's money limit, as every price
+    // already has) and for the four hours settings (2,147,483,647, the integer column's own limit).
+    // A value above those already failed, as a 500 from the database; it is now a 400 naming the
+    // setting. Nothing the server could ever store is refused.
+    version: '14.3.0',
     description:
       'Auction platform API. Generated from the Zod schemas the server actually validates ' +
       'and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\n' +

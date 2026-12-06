@@ -221,6 +221,11 @@ enum AuditEntityType {
 // SetNull already handles a buyer's own bids safely; this comment is the placeholder the audit
 // asked for until the rest of that route exists.
 model User {
+  // Database CHECKs, hand-written in 20261205120000_db_integrity_constraints unless named otherwise. Prisma neither
+  // creates nor diffs them (see MIGRATIONS.md):
+  // email = lower(email) (User_email_check, the case-insensitive uniqueness of F7), ledgerBalance >= 0.
+  // The balance rule assumes the ledger only ever credits a seller (LedgerEntry.amount > 0 below).
+  // A refund that claws back money already paid out would make both rules wrong: revisit them then.
   id                       String                   @id @default(cuid())
   name                     String
   email                    String                   @unique
@@ -280,6 +285,11 @@ model User {
 }
 
 model Listing {
+  // Database CHECKs, hand-written in 20261205120000_db_integrity_constraints unless named otherwise. Prisma neither
+  // creates nor diffs them (see MIGRATIONS.md):
+  // startPrice > 0, minIncrement > 0, durationDays > 0, reservePrice >= startPrice.
+  // The API asks more of a seller (reserve above the start price, submitListingSchema); the
+  // database allows equal so that a live auction's reserve may be lowered to the start price.
   id              String        @id @default(cuid())
   listingCode     String        @unique
   sellerId        String
@@ -315,6 +325,13 @@ model Listing {
 }
 
 model Auction {
+  // Database CHECKs, hand-written in 20261205120000_db_integrity_constraints unless named otherwise. Prisma neither
+  // creates nor diffs them (see MIGRATIONS.md):
+  // startPrice > 0, minIncrement > 0, reservePrice >= startPrice (equal: see Listing),
+  // currentBid >= startPrice, bidCount >= 0, endTime > startTime, and Auction_reserveMet_check:
+  // reserveMet is null while live, and true only with a bid at or above the reserve.
+  // That last one compares status as text (20261206130000_reserve_met_check_reads_status_as_text):
+  // an enum-typed literal there makes Prisma's enum recreate fail. Do the same in any new CHECK.
   id           String               @id @default(cuid())
   listingId    String               @unique
   sellerId     String
@@ -365,6 +382,9 @@ model Auction {
 }
 
 model Bid {
+  // Database CHECKs, hand-written in 20261205120000_db_integrity_constraints unless named otherwise. Prisma neither
+  // creates nor diffs them (see MIGRATIONS.md):
+  // amount > 0 (Bid_amount_check).
   id        String   @id @default(cuid())
   auctionId String
   // BV-018: nullable, SetNull instead of Cascade. Deleting a buyer used to delete their bids
@@ -376,7 +396,10 @@ model Bid {
   buyerId   String?
   amount    Int
   createdAt DateTime @default(now())
-  auction   Auction  @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+  // Restrict, not Cascade (review of PRs #67/#68, by F5's own reasoning): a bid is a record of
+  // who offered what, the evidence behind currentBid, bidCount and the sale, not a disposable part
+  // of the auction. No code deletes an auction; if one ever does, it must deal with the bids itself.
+  auction   Auction  @relation(fields: [auctionId], references: [id], onDelete: Restrict)
   buyer     User?    @relation("BuyerBids", fields: [buyerId], references: [id], onDelete: SetNull)
 
   @@index([auctionId, createdAt])
@@ -454,6 +477,9 @@ model Notification {
 }
 
 model AuctionTransaction {
+  // Database CHECKs, hand-written in 20261205120000_db_integrity_constraints unless named otherwise. Prisma neither
+  // creates nor diffs them (see MIGRATIONS.md):
+  // finalAmount > 0 (AuctionTransaction_finalAmount_check).
   id                    String            @id @default(cuid())
   auctionId             String
   winnerId              String
@@ -551,6 +577,9 @@ model AuctionTransaction {
 // creditSeller() alongside incrementing User.ledgerBalance. Kept as its own row (not just
 // the running total) so a seller's Earnings view can show individual sales, not just a number.
 model LedgerEntry {
+  // Database CHECKs, hand-written in 20261205120000_db_integrity_constraints unless named otherwise. Prisma neither
+  // creates nor diffs them (see MIGRATIONS.md):
+  // amount > 0 (LedgerEntry_amount_check): credits only. See the note on User.
   id            String             @id @default(cuid())
   sellerId      String
   transactionId String             @unique
@@ -590,6 +619,9 @@ model Dispute {
 // computed by a background job (services/ai/run-ai-valuation.ts). Only the derived figures are kept,
 // never eBay's listings themselves (eBay's licence: intermediate copies are deleted after use).
 model AiValuation {
+  // Database CHECKs, hand-written in 20261205120000_db_integrity_constraints unless named otherwise. Prisma neither
+  // creates nor diffs them (see MIGRATIONS.md):
+  // averagePricePkr >= 0 (AiValuation_averagePricePkr_check).
   id                 String            @id @default(cuid())
   auctionId          String            @unique
   auction            Auction           @relation(fields: [auctionId], references: [id], onDelete: Cascade)
@@ -629,6 +661,9 @@ model ListingReport {
 }
 
 model SellerReview {
+  // Database CHECKs, hand-written in 20261205120000_db_integrity_constraints unless named otherwise. Prisma neither
+  // creates nor diffs them (see MIGRATIONS.md):
+  // stars between 1 and 5 (SellerReview_stars_check).
   id            String             @id @default(cuid())
   transactionId String             @unique
   auctionId     String
@@ -666,6 +701,10 @@ model AuditLog {
 }
 
 model PlatformSetting {
+  // Database CHECKs, hand-written in 20261205120000_db_integrity_constraints unless named otherwise. Prisma neither
+  // creates nor diffs them (see MIGRATIONS.md):
+  // one per column, PlatformSetting_<column>_check (20261206140000_platform_setting_named_checks):
+  // every value > 0, sellerGraduationSales >= 0.
   id                    String   @id @default("singleton")
   emailNotifsEnabled    Boolean  @default(true)
   maintenanceMode       Boolean  @default(false)

@@ -28,6 +28,13 @@ const NAME_REGEX = /^[\p{L}\s'-]+$/u;
 const OTP_REGEX = /^\d{6}$/;
 const MAX_MONEY = 2_000_000_000;
 
+/**
+ * The largest value a 4-byte integer column holds. A settings value above it used to reach
+ * PostgreSQL and fail there, a 500 to the admin; stating the column's own limit makes it a 400
+ * naming the setting. It refuses nothing the database could ever have stored.
+ */
+const MAX_INT4 = 2_147_483_647;
+
 // The strength rule cannot be expressed in JSON Schema, so `.describe` carries it into
 // openapi.json instead. Without it the published contract says only "8-128 characters" while
 // the API rejects far more than that, and a client has no way to tell a user why.
@@ -325,15 +332,15 @@ export const updateSettingsSchema = z
   .object({
     emailNotifsEnabled: z.boolean().optional(),
     maintenanceMode: z.boolean().optional(),
-    maxBidIncrement: z.coerce.number().int().positive().optional(),
-    minListingPrice: z.coerce.number().int().positive().optional(),
-    reviewTimeoutHours: z.coerce.number().int().positive().optional(),
+    maxBidIncrement: z.coerce.number().int().positive().max(MAX_MONEY).optional(),
+    minListingPrice: z.coerce.number().int().positive().max(MAX_MONEY).optional(),
+    reviewTimeoutHours: z.coerce.number().int().positive().max(MAX_INT4).optional(),
     // A3, Phase 6.
-    paymentDeadlineHours: z.coerce.number().int().positive().optional(),
+    paymentDeadlineHours: z.coerce.number().int().positive().max(MAX_INT4).optional(),
     // C6, Phase 7.
-    reviewEditWindowHours: z.coerce.number().int().positive().optional(),
+    reviewEditWindowHours: z.coerce.number().int().positive().max(MAX_INT4).optional(),
     // FR-02.
-    shipByHours: z.coerce.number().int().positive().optional(),
+    shipByHours: z.coerce.number().int().positive().max(MAX_INT4).optional(),
     // B5 PR 3a.
     newSellerMonthlyItems: z.coerce.number().int().positive().max(1000).optional(),
     newSellerMonthlyValue: z.coerce.number().int().positive().max(MAX_MONEY).optional(),
