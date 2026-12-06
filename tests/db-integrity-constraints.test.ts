@@ -223,6 +223,33 @@ describe('records are not deleted as a side effect (F5)', () => {
   });
 });
 
+describe('hand-written CHECKs survive the migrations Prisma generates', () => {
+  // Prisma removes an enum value by creating "<Enum>_new", converting the column with USING and
+  // dropping the old type (as 20260905072557_phase6_auction_cancelled_payment_deadline did). A CHECK
+  // that compares status with an enum-typed literal makes that conversion fail with "operator does
+  // not exist". Run the same statements in a transaction that is always rolled back.
+  it('lets AuctionStatus be recreated the way Prisma does it', async () => {
+    const rollback = new Error('rollback');
+    const attempt = prisma.$transaction(async (tx) => {
+      const labels = await tx.$queryRawUnsafe<Array<{ l: string }>>(
+        `SELECT e.enumlabel AS l FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+         WHERE t.typname = 'AuctionStatus' ORDER BY e.enumsortorder`,
+      );
+      const list = labels.map((r) => `'${r.l}'`).join(', ');
+      await tx.$executeRawUnsafe(`CREATE TYPE "AuctionStatus_new" AS ENUM (${list})`);
+      await tx.$executeRawUnsafe(`ALTER TABLE "Auction" ALTER COLUMN "status" DROP DEFAULT`);
+      await tx.$executeRawUnsafe(
+        `ALTER TABLE "Auction" ALTER COLUMN "status" TYPE "AuctionStatus_new" USING ("status"::text::"AuctionStatus_new")`,
+      );
+      await tx.$executeRawUnsafe(`ALTER TYPE "AuctionStatus" RENAME TO "AuctionStatus_old"`);
+      await tx.$executeRawUnsafe(`ALTER TYPE "AuctionStatus_new" RENAME TO "AuctionStatus"`);
+      await tx.$executeRawUnsafe(`DROP TYPE "AuctionStatus_old"`);
+      throw rollback;
+    });
+    await expect(attempt).rejects.toBe(rollback);
+  });
+});
+
 describe('the API states the reserve rule itself', () => {
   const submission = (overrides: Record<string, unknown> = {}) => ({
     title: 'A Reserve Probe Item',
