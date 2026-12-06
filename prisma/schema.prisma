@@ -533,14 +533,6 @@ model AuctionTransaction {
   // null on a sale created before this column existed; the sweep then falls back to `createdAt`
   // plus the current paymentDeadlineHours, exactly as it did.
   paymentDueAt          DateTime?
-  // Every winner this sale has already been taken away from, oldest first. offerToNextBidder
-  // re-targets this one row at a lower bidder (auctionId is @@unique), which overwrites winnerId,
-  // so without this list nothing remembers who defaulted and the offer could go back to them.
-  // REPLACED by TransactionPreviousWinner (F2). No code reads or writes it: @ignore keeps it out of
-  // Prisma Client, so nothing selects it, and the column stays only so that the API still running
-  // from before this change (which does select it) keeps working during the deploy. The next PR
-  // drops the column and this field (MIGRATIONS.md, contract steps).
-  previousWinnerIds     String[]                    @default([]) @ignore
   // How the sale was paid, written with paidAt by a successful pay. The account is kept only as a
   // masked hint ("Visa •••4242", "0300•••567"; null for a bank transfer): a full card number, CVC
   // or mobile number is never stored. The bank transfer's reference is what the buyer typed. All
@@ -580,8 +572,8 @@ model AuctionTransaction {
 }
 
 // The people a sale has already been taken away from, one row each, oldest first (DB concepts
-// review F2: the text array previousWinnerIds held several values in one cell, with no foreign
-// key). offerToNextBidder adds the outgoing winner here before it re-targets the sale, and never
+// review F2: this replaced AuctionTransaction.previousWinnerIds, a text array that held several
+// values in one cell, with no foreign key; dropped in 20261207140000). offerToNextBidder adds the outgoing winner here before it re-targets the sale, and never
 // offers the sale to anyone listed. A sale is voided by the payment sweep, by its seller or by an
 // admin, so this is "who had it", not "who defaulted".
 model TransactionPreviousWinner {
