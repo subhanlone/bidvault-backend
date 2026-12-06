@@ -92,7 +92,7 @@ export async function cancelLockedAuction(
           ? `An admin cancelled your auction "${full.title}": ${actor.reason}`
           : `You cancelled your auction "${full.title}".`,
       },
-      ...bidders.map((b) => ({
+      ...bidders.map((b): Prisma.NotificationCreateManyInput => ({
         userId: b.id,
         type: 'AUCTION_CANCELLED',
         title: 'Auction cancelled',

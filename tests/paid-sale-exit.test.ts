@@ -13,7 +13,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
-import type { Prisma } from '@prisma/client';
+import type { AuditAction, Prisma } from '@prisma/client';
 import { resData } from './helpers/api.js';
 
 vi.mock('resend', () => ({
@@ -65,7 +65,7 @@ afterAll(async () => {
 });
 
 const sale = () => prisma.auctionTransaction.findUniqueOrThrow({ where: { id: w.transactionId } });
-const audits = (action: string) =>
+const audits = (action: AuditAction) =>
   prisma.auditLog.findMany({ where: { action, entityType: 'AuctionTransaction', entityId: w.transactionId } });
 
 /** The seeded sale, paid `paidAgo` ago with the default 72-hour deadline measured from then. */

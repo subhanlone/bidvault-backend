@@ -10,6 +10,7 @@
  * AuctionTransaction, nothing owed — and both parties told why.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Prisma } from '@prisma/client';
 
 // The close path awaits its emails deliberately (a failed send should fail the job rather than
 // vanish into a log). Nothing here should reach Resend, and the service no-ops without an API
@@ -253,7 +254,7 @@ describe('closeAuction', () => {
 
     // Counted as a delta: seedWorld already gives this buyer an AUCTION_WON row, so an
     // absolute count would pass or fail on the fixture rather than on this close.
-    const where = { userId: w.buyer.id, type: 'AUCTION_WON' };
+    const where: Prisma.NotificationWhereInput = { userId: w.buyer.id, type: 'AUCTION_WON' };
     const before = await prisma.notification.count({ where });
 
     await closeAuction(id);
