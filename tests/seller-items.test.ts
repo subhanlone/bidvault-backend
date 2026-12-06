@@ -510,6 +510,18 @@ describe('payment defaulted: the next bidder preview', () => {
     );
     expect(row.sale?.nextBidderOffer).toBe(6_000);
   });
+
+  // F2: earlier winners now have a table of their own; the preview must read it, as the offer does.
+  it('skips an earlier defaulter recorded only in the table', async () => {
+    const item = await seedItem('PAYMENT_DEFAULTED');
+    for (const [buyerId, amount] of [[w.buyer.id, 8_000], [w.otherBuyer.id, 7_000], [thirdBuyerId, 6_000]] as const) {
+      await prisma.bid.create({ data: { auctionId: item.auctionId!, buyerId, amount } });
+    }
+    await prisma.transactionPreviousWinner.create({ data: { transactionId: item.txId!, userId: w.otherBuyer.id, position: 1 } });
+
+    const row = (await listTab(w.seller.token, 'action')).items.find((i) => i.itemId === item.listingId);
+    expect(row?.sale?.nextBidderOffer).toBe(6_000);
+  });
 });
 
 describe('payment defaulted: one lookup for the whole page', () => {

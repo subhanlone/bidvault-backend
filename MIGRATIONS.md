@@ -46,6 +46,12 @@ draining. The migration must accept what the old code writes.
 deployed code could write was already in the enum (checked against the full git history). Do not
 rely on that. When it cannot be shown, split the change.
 
+**Contract steps still to do.** Remove an entry only in the PR that does the step.
+
+| Expanded in | Still to do | When |
+|---|---|---|
+| `20261207120000_transaction_previous_winner` (DB concepts review F2) | Copy `AuctionTransaction.previousWinnerIds` into `TransactionPreviousWinner` once more (`ON CONFLICT DO NOTHING`), drop the column, then delete `mergePreviousWinners` and read only the table | Once the expand deploy is live in production |
+
 ## What Prisma cannot see
 
 The CHECK constraints are hand-written SQL in the migrations. Prisma's schema language has no

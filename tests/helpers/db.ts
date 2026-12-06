@@ -21,8 +21,9 @@ export async function resetDatabase(): Promise<void> {
 
   if (rows.length === 0) {
     throw new Error(
-      'No tables found in the test database. Run `npm run test:db:push` (or apply the ' +
-        'migrations) before running the suite.',
+      'No tables found in the test database. Run `npm run test:db`, which applies the ' +
+        'migrations (not `prisma db push`, which leaves out every CHECK constraint), before ' +
+        'running the suite.',
     );
   }
 

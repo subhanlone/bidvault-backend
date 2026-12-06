@@ -226,26 +226,26 @@ model User {
   // email = lower(email) (User_email_check, the case-insensitive uniqueness of F7), ledgerBalance >= 0.
   // The balance rule assumes the ledger only ever credits a seller (LedgerEntry.amount > 0 below).
   // A refund that claws back money already paid out would make both rules wrong: revisit them then.
-  id                       String                   @id @default(cuid())
+  id                       String                      @id @default(cuid())
   name                     String
-  email                    String                   @unique
+  email                    String                      @unique
   passwordHash             String
   role                     UserRole
   // C2, Phase 7.
-  status                   UserStatus               @default(ACTIVE)
-  isEmailVerified          Boolean                  @default(false)
-  notifyOutbid             Boolean                  @default(true)
-  notifyWins               Boolean                  @default(true)
-  notifyNews               Boolean                  @default(false)
+  status                   UserStatus                  @default(ACTIVE)
+  isEmailVerified          Boolean                     @default(false)
+  notifyOutbid             Boolean                     @default(true)
+  notifyWins               Boolean                     @default(true)
+  notifyNews               Boolean                     @default(false)
   // A seller's accumulated payout balance from the dummy gateway — no external account, no
   // onboarding step. Credited by fulfillment.service.ts's creditSeller() when a sale reaches
   // DELIVERED; each credit's own record lives in LedgerEntry below, this is the running total.
-  ledgerBalance            Int                      @default(0)
+  ledgerBalance            Int                         @default(0)
   // B5: one account buys and sells. `role` is now only the legacy spelling (BUYER, SELLER, ADMIN);
   // whether an account may list is isSeller, read from here on every request and never from the
   // access token, so a grant or a revoke takes effect on the next request. The seller* columns are
   // what the person gave when they became a seller; all are cleared on anonymisation (BV-018).
-  isSeller                 Boolean                  @default(false)
+  isSeller                 Boolean                     @default(false)
   sellerSince              DateTime?
   sellerTermsAcceptedAt    DateTime?
   sellerTermsVersion       String?
@@ -264,23 +264,24 @@ model User {
   // what tells a revoked seller from someone who never enrolled.
   sellerRevokedAt          DateTime?
   sellerLimitOverrideValue Int?
-  createdAt                DateTime                 @default(now())
-  updatedAt                DateTime                 @updatedAt
-  listings                 Listing[]                @relation("SellerListings")
-  bids                     Bid[]                    @relation("BuyerBids")
+  createdAt                DateTime                    @default(now())
+  updatedAt                DateTime                    @updatedAt
+  listings                 Listing[]                   @relation("SellerListings")
+  bids                     Bid[]                       @relation("BuyerBids")
   watchlistEntries         Watchlist[]
-  auctionsAsSeller         Auction[]                @relation("SellerAuctions")
+  auctionsAsSeller         Auction[]                   @relation("SellerAuctions")
   emailTokens              EmailVerificationToken[]
   passwordResetCodes       PasswordResetToken[]
   refreshTokens            RefreshToken[]
   notifications            Notification[]
-  winningTxns              AuctionTransaction[]     @relation("WinnerTransactions")
-  sellingTxns              AuctionTransaction[]     @relation("SellerTransactions")
-  auditLogs                AuditLog[]               @relation("ActorAuditLogs")
-  reviewsGiven             SellerReview[]           @relation("BuyerReviews")
-  reviewsReceived          SellerReview[]           @relation("SellerReviews")
-  reportsFiled             ListingReport[]          @relation("ReportsFiled")
-  reportsResolved          ListingReport[]          @relation("ReportsResolved")
+  winningTxns              AuctionTransaction[]        @relation("WinnerTransactions")
+  sellingTxns              AuctionTransaction[]        @relation("SellerTransactions")
+  previousWinnerOf         TransactionPreviousWinner[]
+  auditLogs                AuditLog[]                  @relation("ActorAuditLogs")
+  reviewsGiven             SellerReview[]              @relation("BuyerReviews")
+  reviewsReceived          SellerReview[]              @relation("SellerReviews")
+  reportsFiled             ListingReport[]             @relation("ReportsFiled")
+  reportsResolved          ListingReport[]             @relation("ReportsResolved")
   ledgerEntries            LedgerEntry[]
 }
 
@@ -480,16 +481,16 @@ model AuctionTransaction {
   // Database CHECKs, hand-written in 20261205120000_db_integrity_constraints unless named otherwise. Prisma neither
   // creates nor diffs them (see MIGRATIONS.md):
   // finalAmount > 0 (AuctionTransaction_finalAmount_check).
-  id                    String            @id @default(cuid())
+  id                    String                      @id @default(cuid())
   auctionId             String
   winnerId              String
   sellerId              String
   finalAmount           Int
-  status                TransactionStatus @default(PENDING)
+  status                TransactionStatus           @default(PENDING)
   // Set by the dummy payment gateway (services/payment-gateway.service.ts) on a successful
   // charge. Format PAY-<random>, generated by this app -- nothing external to reconcile
   // against.
-  paymentReference      String?           @unique
+  paymentReference      String?                     @unique
   // Why the last payment attempt failed, in the buyer's language.
   //
   // The failure used to live in `status` alone: payment_intent.payment_failed wrote FAILED,
@@ -535,7 +536,10 @@ model AuctionTransaction {
   // Every winner this sale has already been taken away from, oldest first. offerToNextBidder
   // re-targets this one row at a lower bidder (auctionId is @@unique), which overwrites winnerId,
   // so without this list nothing remembers who defaulted and the offer could go back to them.
-  previousWinnerIds     String[]          @default([])
+  // REPLACED by TransactionPreviousWinner (F2) and kept for one deploy only (expand/contract,
+  // MIGRATIONS.md): API code from before the table may still be running and knows only this
+  // array, so it is still written and still read alongside the table. The next PR drops it.
+  previousWinnerIds     String[]                    @default([])
   // How the sale was paid, written with paidAt by a successful pay. The account is kept only as a
   // masked hint ("Visa •••4242", "0300•••567"; null for a bank transfer): a full card number, CVC
   // or mobile number is never stored. The bank transfer's reference is what the buyer typed. All
@@ -549,28 +553,52 @@ model AuctionTransaction {
   // like paymentReference. refundNote is what the seller or admin wrote; null for the worker's
   // automatic refunds. All null on a sale refunded before this record existed.
   refundedAt            DateTime?
-  refundReference       String?           @unique
+  refundReference       String?                     @unique
   refundReason          RefundReason?
   refundedBy            RefundedBy?
   refundNote            String?
-  createdAt             DateTime          @default(now())
+  createdAt             DateTime                    @default(now())
   // Restrict, not Cascade (DB concepts review F5, 2026-12-05): a sale is a record of its own, not
   // a part of the auction, so deleting an auction must not erase it silently.
-  auction               Auction           @relation(fields: [auctionId], references: [id], onDelete: Restrict)
+  auction               Auction                     @relation(fields: [auctionId], references: [id], onDelete: Restrict)
   // Restrict, not Cascade (BV-018): a financial record must not disappear because the row it
   // references did. There is no account-deletion route yet, so nothing currently exercises
   // this, but the moment one exists it can only be anonymise-in-place — clear the PII fields,
   // keep the row — because this constraint refuses to let the User row itself be removed
   // while it still has transaction history.
-  winner                User              @relation("WinnerTransactions", fields: [winnerId], references: [id], onDelete: Restrict)
-  seller                User              @relation("SellerTransactions", fields: [sellerId], references: [id], onDelete: Restrict)
+  winner                User                        @relation("WinnerTransactions", fields: [winnerId], references: [id], onDelete: Restrict)
+  seller                User                        @relation("SellerTransactions", fields: [sellerId], references: [id], onDelete: Restrict)
   review                SellerReview?
   dispute               Dispute?
   ledgerEntry           LedgerEntry?
+  previousWinners       TransactionPreviousWinner[]
 
   @@unique([auctionId])
   @@index([sellerId, status])
   @@index([winnerId])
+}
+
+// The people a sale has already been taken away from, one row each, oldest first (DB concepts
+// review F2: the text array previousWinnerIds held several values in one cell, with no foreign
+// key). offerToNextBidder adds the outgoing winner here before it re-targets the sale, and never
+// offers the sale to anyone listed. A sale is voided by the payment sweep, by its seller or by an
+// admin, so this is "who had it", not "who defaulted".
+model TransactionPreviousWinner {
+  // Database CHECKs, hand-written in 20261207120000_transaction_previous_winner. Prisma neither
+  // creates nor diffs them (see MIGRATIONS.md):
+  // position >= 1 (TransactionPreviousWinner_position_check).
+  transactionId String
+  userId        String
+  // 1 for the first winner the sale was taken from, then 2, 3, ...
+  position      Int
+  createdAt     DateTime           @default(now())
+  // Cascade: the list is part of the sale (a multi-valued attribute of it), not a record of its
+  // own. Restrict on the user: accounts are never deleted, and the list must not lose anyone.
+  transaction   AuctionTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  user          User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([transactionId, userId])
+  @@unique([transactionId, position])
 }
 
 // The dummy gateway's payout record — one per DELIVERED transaction, written by
