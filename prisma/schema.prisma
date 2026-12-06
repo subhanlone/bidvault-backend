@@ -376,7 +376,10 @@ model Bid {
   buyerId   String?
   amount    Int
   createdAt DateTime @default(now())
-  auction   Auction  @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+  // Restrict, not Cascade (review of PRs #67/#68, by F5's own reasoning): a bid is a record of
+  // who offered what, the evidence behind currentBid, bidCount and the sale, not a disposable part
+  // of the auction. No code deletes an auction; if one ever does, it must deal with the bids itself.
+  auction   Auction  @relation(fields: [auctionId], references: [id], onDelete: Restrict)
   buyer     User?    @relation("BuyerBids", fields: [buyerId], references: [id], onDelete: SetNull)
 
   @@index([auctionId, createdAt])

@@ -207,7 +207,7 @@ describe('User e-mail', () => {
 
 describe('records are not deleted as a side effect (F5)', () => {
   it('refuses to delete an auction that has a sale', async () => {
-    await expect(prisma.auction.delete({ where: { id: w.closedAuctionId } })).rejects.toThrow();
+    await expect(prisma.auction.delete({ where: { id: w.closedAuctionId } })).rejects.toThrow('AuctionTransaction_auctionId_fkey');
     await expect(prisma.auctionTransaction.findUnique({ where: { id: w.transactionId } })).resolves.not.toBeNull();
   });
 
@@ -215,8 +215,14 @@ describe('records are not deleted as a side effect (F5)', () => {
     await prisma.sellerReview.create({
       data: { transactionId: w.transactionId, auctionId: w.closedAuctionId, buyerId: w.buyer.id, sellerId: w.seller.id, stars: 5 },
     });
-    await expect(prisma.auctionTransaction.delete({ where: { id: w.transactionId } })).rejects.toThrow();
+    await expect(prisma.auctionTransaction.delete({ where: { id: w.transactionId } })).rejects.toThrow('SellerReview_transactionId_fkey');
     await expect(prisma.sellerReview.count({ where: { transactionId: w.transactionId } })).resolves.toBe(1);
+  });
+
+  // The live auction has one bid and no sale: before, deleting it silently took the bid history.
+  it('refuses to delete an auction that has bids', async () => {
+    await expect(prisma.auction.delete({ where: { id: w.liveAuctionId } })).rejects.toThrow('Bid_auctionId_fkey');
+    await expect(prisma.bid.count({ where: { auctionId: w.liveAuctionId } })).resolves.toBe(1);
   });
 });
 
