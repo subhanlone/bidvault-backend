@@ -458,7 +458,9 @@ model AuctionTransaction {
   refundedBy            RefundedBy?
   refundNote            String?
   createdAt             DateTime          @default(now())
-  auction               Auction           @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+  // Restrict, not Cascade (DB concepts review F5, 2026-12-05): a sale is a record of its own, not
+  // a part of the auction, so deleting an auction must not erase it silently.
+  auction               Auction           @relation(fields: [auctionId], references: [id], onDelete: Restrict)
   // Restrict, not Cascade (BV-018): a financial record must not disappear because the row it
   // references did. There is no account-deletion route yet, so nothing currently exercises
   // this, but the moment one exists it can only be anonymise-in-place — clear the PII fields,
@@ -571,10 +573,13 @@ model SellerReview {
   sellerReply   String?
   sellerReplyAt DateTime?
   createdAt     DateTime           @default(now())
-  transaction   AuctionTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
-  auction       Auction            @relation(fields: [auctionId], references: [id], onDelete: Cascade)
-  buyer         User               @relation("BuyerReviews", fields: [buyerId], references: [id], onDelete: Cascade)
-  seller        User               @relation("SellerReviews", fields: [sellerId], references: [id], onDelete: Cascade)
+  // Restrict, not Cascade (F5): a review is the buyer's record about a sale. Accounts are
+  // anonymised, never deleted, and the buyer removes their own review explicitly, so nothing should
+  // delete one as a side effect of deleting the sale, the auction or a user.
+  transaction   AuctionTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  auction       Auction            @relation(fields: [auctionId], references: [id], onDelete: Restrict)
+  buyer         User               @relation("BuyerReviews", fields: [buyerId], references: [id], onDelete: Restrict)
+  seller        User               @relation("SellerReviews", fields: [sellerId], references: [id], onDelete: Restrict)
 
   @@index([sellerId, createdAt])
 }

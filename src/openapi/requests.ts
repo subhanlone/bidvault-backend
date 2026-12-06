@@ -171,6 +171,14 @@ export const submitListingSchema = z
     // Per-category shape is enforced separately by validateCategoryAttributes.
     attributes: z.record(z.string(), z.unknown()).optional(),
   })
+  // The create form has always refused this, but only in the browser; a direct API call could
+  // store a reserve under the starting price, which the database now refuses too (DB concepts
+  // review F1). Strictly higher here: a reserve equal to the start price would mean nothing on a
+  // new listing. Only a live auction's lowerReserve may bring it down to the start price itself.
+  .refine((body) => body.reservePrice === undefined || body.reservePrice > body.startPrice, {
+    path: ['reservePrice'],
+    message: 'Reserve price must be higher than starting price',
+  })
   .meta({ id: 'SubmitListingRequest' });
 
 export const rejectListingSchema = z

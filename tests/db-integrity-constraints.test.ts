@@ -1,0 +1,265 @@
+/**
+ * Database-level integrity (DB concepts review 2026-12-05, F1/F5/F7).
+ *
+ * The rules below used to live only in application code (Zod schemas, route handlers), so any
+ * writer that skipped the API -- a seed script, a one-off fix, a future route -- could store a row
+ * that breaks them. Each is now also a constraint in PostgreSQL itself, so these tests write
+ * straight through Prisma, bypassing every route, and expect the database to refuse.
+ *
+ * Only same-row rules are CHECK constraints: PostgreSQL does not support a CHECK that reads other
+ * rows (docs 5.5.1), so cross-table rules (startPrice >= the admin's minListingPrice, a review's
+ * seller being the sale's seller) stay with foreign keys and locked transactions.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import request from 'supertest';
+import { resError } from './helpers/api.js';
+
+vi.mock('resend', () => ({
+  Resend: class {
+    emails = { send: vi.fn(() => Promise.resolve({ data: { id: 'email_test' }, error: null })) };
+  },
+}));
+
+const { createApp } = await import('../src/app.js');
+const { prisma } = await import('../src/db/prisma.js');
+const { redisConnection } = await import('../src/infra/redis.js');
+const { takeViolations } = await import('../src/middleware/response-contract.js');
+const { seedWorld } = await import('./helpers/world.js');
+
+type World = Awaited<ReturnType<typeof seedWorld>>;
+
+const app = createApp();
+const api = (path: string) => `/api/v1${path}`;
+const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+let w: World;
+
+beforeAll(async () => {
+  await prisma.$connect();
+});
+
+beforeEach(async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  w = await seedWorld();
+});
+
+afterEach(() => {
+  expect(takeViolations()).toEqual([]);
+  vi.restoreAllMocks();
+});
+
+afterAll(async () => {
+  await prisma.$disconnect();
+  redisConnection.disconnect();
+});
+
+/** The write must be refused by the named constraint, not by anything else. */
+async function expectRefusedBy(write: Promise<unknown>, constraint: string) {
+  await expect(write).rejects.toThrow(constraint);
+}
+
+let codeCounter = 0;
+const listingData = (overrides: Record<string, unknown> = {}) => ({
+  listingCode: `BV-2026-K${String(++codeCounter).padStart(9, '0')}`,
+  sellerId: w.seller.id,
+  title: 'Integrity Probe',
+  category: 'Home & Furniture',
+  condition: 'USED' as const,
+  description: 'A listing written straight to the database by the integrity suite.',
+  startPrice: 5_000,
+  minIncrement: 500,
+  durationDays: 3,
+  ...overrides,
+});
+
+async function auctionData(overrides: Record<string, unknown> = {}) {
+  const listing = await prisma.listing.create({ data: { ...listingData(), status: 'APPROVED' } });
+  const now = Date.now();
+  return {
+    listingId: listing.id,
+    sellerId: w.seller.id,
+    title: listing.title,
+    category: listing.category,
+    condition: listing.condition,
+    description: listing.description,
+    startPrice: 5_000,
+    minIncrement: 500,
+    currentBid: 5_000,
+    status: 'ACTIVE' as const,
+    startTime: new Date(now - 60_000),
+    endTime: new Date(now + 3_600_000),
+    ...overrides,
+  };
+}
+
+describe('Listing prices', () => {
+  it('refuses a starting price of zero', async () => {
+    await expectRefusedBy(prisma.listing.create({ data: listingData({ startPrice: 0 }) }), 'Listing_startPrice_check');
+  });
+
+  it('refuses a bid increment of zero', async () => {
+    await expectRefusedBy(prisma.listing.create({ data: listingData({ minIncrement: 0 }) }), 'Listing_minIncrement_check');
+  });
+
+  it('refuses a reserve below the starting price', async () => {
+    await expectRefusedBy(
+      prisma.listing.create({ data: listingData({ startPrice: 5_000, reservePrice: 4_000 }) }),
+      'Listing_reservePrice_check',
+    );
+  });
+
+  it('refuses a duration of zero days', async () => {
+    await expectRefusedBy(prisma.listing.create({ data: listingData({ durationDays: 0 }) }), 'Listing_durationDays_check');
+  });
+
+  it('still accepts a listing with no reserve', async () => {
+    await expect(prisma.listing.create({ data: listingData() })).resolves.toBeTruthy();
+  });
+});
+
+describe('Auction values', () => {
+  it('refuses a current bid under the starting price', async () => {
+    await expectRefusedBy(prisma.auction.create({ data: await auctionData({ currentBid: 4_999 }) }), 'Auction_currentBid_check');
+  });
+
+  it('refuses a negative bid count', async () => {
+    await expectRefusedBy(prisma.auction.create({ data: await auctionData({ bidCount: -1 }) }), 'Auction_bidCount_check');
+  });
+
+  it('refuses a reserve below the starting price', async () => {
+    await expectRefusedBy(prisma.auction.create({ data: await auctionData({ reservePrice: 4_000 }) }), 'Auction_reservePrice_check');
+  });
+
+  it('refuses an end time that is not after the start time', async () => {
+    const at = new Date();
+    await expectRefusedBy(prisma.auction.create({ data: await auctionData({ startTime: at, endTime: at }) }), 'Auction_endTime_check');
+  });
+
+  it('refuses a reserve outcome on an auction that has not ended', async () => {
+    await expectRefusedBy(
+      prisma.auction.create({ data: await auctionData({ reservePrice: 6_000, reserveMet: false }) }),
+      'Auction_reserveMet_check',
+    );
+  });
+
+  it('refuses a reserve outcome on an auction that had no reserve', async () => {
+    await expectRefusedBy(
+      prisma.auction.create({ data: await auctionData({ status: 'CLOSED', reserveMet: true, bidCount: 1, currentBid: 6_000 }) }),
+      'Auction_reserveMet_check',
+    );
+  });
+
+  it('refuses "reserve met" when the highest bid is under the reserve', async () => {
+    await expectRefusedBy(
+      prisma.auction.create({
+        data: await auctionData({ status: 'CLOSED', reservePrice: 7_000, reserveMet: true, bidCount: 1, currentBid: 6_000 }),
+      }),
+      'Auction_reserveMet_check',
+    );
+  });
+});
+
+describe('Money and ratings', () => {
+  it('refuses a bid of zero', async () => {
+    await expectRefusedBy(prisma.bid.create({ data: { auctionId: w.liveAuctionId, buyerId: w.buyer.id, amount: 0 } }), 'Bid_amount_check');
+  });
+
+  it('refuses a sale for zero', async () => {
+    await expectRefusedBy(
+      prisma.auctionTransaction.update({ where: { id: w.transactionId }, data: { finalAmount: 0 } }),
+      'AuctionTransaction_finalAmount_check',
+    );
+  });
+
+  it('refuses a payout of zero', async () => {
+    await expectRefusedBy(
+      prisma.ledgerEntry.create({ data: { sellerId: w.seller.id, transactionId: w.transactionId, amount: 0 } }),
+      'LedgerEntry_amount_check',
+    );
+  });
+
+  it('refuses a negative seller balance', async () => {
+    await expectRefusedBy(prisma.user.update({ where: { id: w.seller.id }, data: { ledgerBalance: -1 } }), 'User_ledgerBalance_check');
+  });
+
+  it('refuses a review outside one to five stars', async () => {
+    const review = { transactionId: w.transactionId, auctionId: w.closedAuctionId, buyerId: w.buyer.id, sellerId: w.seller.id };
+    await expectRefusedBy(prisma.sellerReview.create({ data: { ...review, stars: 6 } }), 'SellerReview_stars_check');
+    await expectRefusedBy(prisma.sellerReview.create({ data: { ...review, stars: 0 } }), 'SellerReview_stars_check');
+  });
+
+  it('refuses platform settings that would switch a rule off', async () => {
+    await expectRefusedBy(
+      prisma.platformSetting.upsert({
+        where: { id: 'singleton' },
+        create: { minListingPrice: 0 },
+        update: { minListingPrice: 0 },
+      }),
+      'PlatformSetting_values_check',
+    );
+  });
+});
+
+describe('User e-mail', () => {
+  // Every auth path looks an address up lowercased, so a mixed-case row could never sign in, and
+  // a plain unique index would let "A@x.com" and "a@x.com" both exist.
+  it('refuses an address that is not stored lowercase', async () => {
+    await expectRefusedBy(prisma.user.update({ where: { id: w.buyer.id }, data: { email: 'Buyer@Test.local' } }), 'User_email_check');
+  });
+});
+
+describe('records are not deleted as a side effect (F5)', () => {
+  it('refuses to delete an auction that has a sale', async () => {
+    await expect(prisma.auction.delete({ where: { id: w.closedAuctionId } })).rejects.toThrow();
+    await expect(prisma.auctionTransaction.findUnique({ where: { id: w.transactionId } })).resolves.not.toBeNull();
+  });
+
+  it('refuses to delete a sale that has a review', async () => {
+    await prisma.sellerReview.create({
+      data: { transactionId: w.transactionId, auctionId: w.closedAuctionId, buyerId: w.buyer.id, sellerId: w.seller.id, stars: 5 },
+    });
+    await expect(prisma.auctionTransaction.delete({ where: { id: w.transactionId } })).rejects.toThrow();
+    await expect(prisma.sellerReview.count({ where: { transactionId: w.transactionId } })).resolves.toBe(1);
+  });
+});
+
+describe('the API states the reserve rule itself', () => {
+  const submission = (overrides: Record<string, unknown> = {}) => ({
+    title: 'A Reserve Probe Item',
+    category: 'Books & Education',
+    condition: 'NEW',
+    description: 'Submitted by the integrity suite, long enough to pass validation.',
+    startPrice: 3_000,
+    minIncrement: 250,
+    durationDays: 5,
+    attributes: { author: 'A Writer', format: 'Physical' },
+    ...overrides,
+  });
+  const message = 'Reserve price must be higher than starting price';
+
+  it('POST /listings: a reserve below the starting price names reservePrice', async () => {
+    const res = await request(app).post(api('/listings')).set(auth(w.seller.token)).send(submission({ reservePrice: 2_000 }));
+    expect(res.status).toBe(400);
+    expect(resError(res).details).toEqual({ reservePrice: [message] });
+  });
+
+  it('POST /listings: a reserve equal to the starting price is refused too', async () => {
+    const res = await request(app).post(api('/listings')).set(auth(w.seller.token)).send(submission({ reservePrice: 3_000 }));
+    expect(res.status).toBe(400);
+    expect(resError(res).details).toEqual({ reservePrice: [message] });
+  });
+
+  it('PATCH /listings/:id: the same rule applies when a listing is edited', async () => {
+    const res = await request(app)
+      .patch(api(`/listings/${w.pendingListingId}`))
+      .set(auth(w.seller.token))
+      .send(submission({ reservePrice: 1_000 }));
+    expect(res.status).toBe(400);
+    expect(resError(res).details).toEqual({ reservePrice: [message] });
+  });
+
+  it('a reserve above the starting price is still accepted', async () => {
+    const res = await request(app).post(api('/listings')).set(auth(w.seller.token)).send(submission({ reservePrice: 4_000 }));
+    expect(res.status).toBe(201);
+  });
+});
