@@ -114,7 +114,12 @@ describe('offer-next-bidder never goes back to someone who already defaulted', (
     const second = await txRow();
     expect(second.winnerId).toBe(thirdBuyerId);
     expect(second.finalAmount).toBe(6_000);
-    expect(second.previousWinnerIds).toEqual([w.buyer.id, w.otherBuyer.id]);
+    const earlier = await prisma.transactionPreviousWinner.findMany({
+      where: { transactionId: w.transactionId },
+      orderBy: { position: 'asc' },
+      select: { userId: true },
+    });
+    expect(earlier.map((r) => r.userId)).toEqual([w.buyer.id, w.otherBuyer.id]);
 
     await setStatus('VOIDED');
     expect((await offer()).kind).toBe('no-other-bidder');

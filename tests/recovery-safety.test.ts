@@ -145,7 +145,7 @@ describe('recovering a sale whose item an admin removed', () => {
     const row = await txRow();
     expect(row.status).toBe('VOIDED');
     expect(row.winnerId).toBe(w.buyer.id);
-    expect(row.previousWinnerIds).toEqual([]);
+    expect(await prisma.transactionPreviousWinner.count({ where: { transactionId: w.transactionId } })).toBe(0);
   });
 
   it('never produces a live copy of a removed item, however many times it is asked', async () => {

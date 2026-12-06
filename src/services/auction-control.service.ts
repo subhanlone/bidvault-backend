@@ -488,19 +488,6 @@ export type OfferNextBidderResult =
  * NULL buyerId) so an anonymised bidder (BV-018) is excluded the same unambiguous way
  * close-auction.ts excludes one from its own winner-selection query.
  */
-/**
- * Everyone a sale has already been taken away from, oldest first. For one deploy the list lives in
- * two places (DB concepts review F2, the expand step in MIGRATIONS.md): the TransactionPreviousWinner
- * rows, and the old previousWinnerIds array, which API code from before the table may still be
- * writing. The rows come first, in their order; an id found only in the array follows, in the
- * array's order. The next PR drops the array, and with it the second argument.
- */
-export function mergePreviousWinners(rows: Array<{ userId: string }>, legacy: string[] | null): string[] {
-  const ids = rows.map((r) => r.userId);
-  for (const id of legacy ?? []) if (!ids.includes(id)) ids.push(id);
-  return ids;
-}
-
 export async function findNextBid(db: Prisma.TransactionClient, auctionId: string, excludeBuyerIds: string[]) {
   return db.bid.findFirst({
     where: { AND: [{ auctionId }, { buyerId: { not: null } }, { buyerId: { notIn: excludeBuyerIds } }] },
@@ -557,8 +544,7 @@ async function isOriginalListingRemoved(tx: Prisma.TransactionClient, listingId:
  * transaction is ever paid, so re-pointing it at someone else is safe.
  *
  * The row is re-targeted in place, which overwrites winnerId, so the people it has already been
- * taken away from are kept (TransactionPreviousWinner, and for one deploy previousWinnerIds too)
- * and never offered it again. A sale whose item has
+ * taken away from are kept in TransactionPreviousWinner and never offered it again. A sale whose item has
  * already been relisted is refused: it is live in a new auction, and offering the old one to the
  * runner-up as well would sell the same item twice.
  */
@@ -569,9 +555,9 @@ export async function offerToNextBidder(
   const { paymentDeadlineHours } = await getPlatformSettings();
   const outcome = await prisma.$transaction(async (tx) => {
     const [row] = await tx.$queryRaw<
-      Array<{ id: string; auctionId: string; sellerId: string; winnerId: string; status: string; previousWinnerIds: string[] | null }>
+      Array<{ id: string; auctionId: string; sellerId: string; winnerId: string; status: string }>
     >`
-      SELECT id, "auctionId", "sellerId", "winnerId", status, "previousWinnerIds" FROM "AuctionTransaction" WHERE id = ${transactionId} FOR UPDATE
+      SELECT id, "auctionId", "sellerId", "winnerId", status FROM "AuctionTransaction" WHERE id = ${transactionId} FOR UPDATE
     `;
     if (!row) return { kind: 'not-found' as const };
     if (row.sellerId !== sellerId) return { kind: 'forbidden' as const };
@@ -593,7 +579,7 @@ export async function offerToNextBidder(
       orderBy: { position: 'asc' },
       select: { userId: true },
     });
-    const alreadyOffered = [...mergePreviousWinners(recorded, row.previousWinnerIds), row.winnerId];
+    const alreadyOffered = [...recorded.map((r) => r.userId), row.winnerId];
     const nextBid = await findNextBid(tx, row.auctionId, alreadyOffered);
     if (!nextBid || nextBid.buyerId === null || nextBid.buyer === null) {
       return { kind: 'no-other-bidder' as const };
@@ -603,7 +589,6 @@ export async function offerToNextBidder(
       where: { id: row.id },
       data: {
         winnerId: nextBid.buyerId,
-        previousWinnerIds: alreadyOffered,
         finalAmount: nextBid.amount,
         status: 'PENDING',
         // A new buyer, a new deadline: createdAt is the sale's own date and stays where it is.
@@ -619,11 +604,10 @@ export async function offerToNextBidder(
         shippedAt: null,
       },
     });
-    // The whole list, not just the outgoing winner: an id the older code put only in the array is
-    // copied into the table here too. Rows already there are left as they are.
-    await tx.transactionPreviousWinner.createMany({
-      data: alreadyOffered.map((userId, i) => ({ transactionId: row.id, userId, position: i + 1 })),
-      skipDuplicates: true,
+    // The outgoing winner joins the end of the list. The sale row is locked above, so no other
+    // offer can be numbering the same position at the same moment.
+    await tx.transactionPreviousWinner.create({
+      data: { transactionId: row.id, userId: row.winnerId, position: recorded.length + 1 },
     });
 
     await tx.notification.create({
