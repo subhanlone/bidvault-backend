@@ -188,15 +188,12 @@ describe('Money and ratings', () => {
     await expectRefusedBy(prisma.sellerReview.create({ data: { ...review, stars: 0 } }), 'SellerReview_stars_check');
   });
 
-  it('refuses platform settings that would switch a rule off', async () => {
-    await expectRefusedBy(
-      prisma.platformSetting.upsert({
-        where: { id: 'singleton' },
-        create: { minListingPrice: 0 },
-        update: { minListingPrice: 0 },
-      }),
-      'PlatformSetting_values_check',
-    );
+  it('refuses platform settings that would switch a rule off, naming the setting', async () => {
+    const setting = (data: Record<string, number>) =>
+      prisma.platformSetting.upsert({ where: { id: 'singleton' }, create: data, update: data });
+    await expectRefusedBy(setting({ minListingPrice: 0 }), 'PlatformSetting_minListingPrice_check');
+    await expectRefusedBy(setting({ shipByHours: 0 }), 'PlatformSetting_shipByHours_check');
+    await expectRefusedBy(setting({ sellerGraduationSales: -1 }), 'PlatformSetting_sellerGraduationSales_check');
   });
 });
 
