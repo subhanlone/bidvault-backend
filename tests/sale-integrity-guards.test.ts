@@ -118,7 +118,7 @@ describe('paying for an item that was taken down', () => {
 
   it('a takedown cancels the unpaid sale and tells the buyer', async () => {
     const listingId = await closedListingId();
-    const where = { userId: w.buyer.id, type: 'AUCTION_CANCELLED' };
+    const where: Prisma.NotificationWhereInput = { userId: w.buyer.id, type: 'AUCTION_CANCELLED' };
     const before = await prisma.notification.count({ where });
 
     const res = await request(app)

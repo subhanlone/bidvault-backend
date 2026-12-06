@@ -145,6 +145,76 @@ enum ReportStatus {
   DISMISSED
 }
 
+// DB concepts review F3 (2026-12-05): these three were free text, so a typo in code silently made
+// a new kind of notification or audit entry. Now each is a domain the database enforces.
+//
+// Must list exactly what the API publishes as NotificationType (src/openapi/schemas.ts); a test
+// (tests/db-categorical-enums.test.ts) compares the two. Same order, so a reader can match them.
+enum NotificationType {
+  BID_OUTBID
+  AUCTION_WON
+  RESERVE_NOT_MET
+  LISTING_APPROVED
+  LISTING_REJECTED
+  NEW_REVIEW
+  ITEM_SHIPPED
+  PAYOUT_RECEIVED
+  DISPUTE_RAISED
+  DISPUTE_RESOLVED
+  AUCTION_CANCELLED
+  SECOND_CHANCE_OFFER
+  LISTING_RELISTED
+  REVIEW_REPLY
+  LISTING_REMOVED
+  BID_RECEIVED
+  NOT_SHIPPED_REPORTED
+  SALE_REFUNDED
+  SELLER_WELCOME
+  SELLER_LIMIT_NEAR
+  SELLER_GRADUATED
+  SELLER_LIMIT_RETURNED
+  SELLER_REVOKED
+  SELLER_RESTORED
+  SELLER_LIMIT_CHANGED
+  SELLER_LIMIT_REQUESTED
+}
+
+// Every action the code has ever recorded (checked against the full git history on 2026-12-06).
+// Not part of the API: no route returns audit entries.
+enum AuditAction {
+  AUCTION_CANCELLED
+  AUCTION_ENDED_EARLY
+  AUCTION_INCREMENT_CHANGED
+  AUCTION_RESERVE_LOWERED
+  DISPUTE_RESOLVED_REFUNDED
+  DISPUTE_RESOLVED_RELEASED
+  LISTING_APPROVED
+  LISTING_REJECTED
+  LISTING_REMOVED
+  LISTING_REPORT_RESOLVED
+  SELLER_ENROLLED
+  SELLER_LIMIT_REQUESTED
+  SELLER_LIMIT_SET
+  SELLER_RESTORED
+  SELLER_REVOKED
+  TRANSACTION_REFUNDED
+  TRANSACTION_VOIDED
+  TRANSACTION_VOIDED_OVERDUE
+  USER_ANONYMIZED
+  USER_REINSTATED
+  USER_SUSPENDED
+}
+
+// The table an AuditLog.entityId points into, spelled as the table is named.
+enum AuditEntityType {
+  Auction
+  AuctionTransaction
+  Dispute
+  Listing
+  ListingReport
+  User
+}
+
 // BV-018: no route deletes a User today. When one is added it can only be anonymise-in-place
 // (clear name/email, revoke refresh tokens) rather than a real DELETE -- Listing/Auction already
 // RESTRICT a seller's removal, AuctionTransaction RESTRICTs winner/seller too. Bid.buyerId
@@ -366,19 +436,19 @@ model RefreshToken {
 }
 
 model Notification {
-  id        String   @id @default(cuid())
+  id        String           @id @default(cuid())
   userId    String
-  type      String
+  type      NotificationType
   title     String
   message   String
-  isRead    Boolean  @default(false)
+  isRead    Boolean          @default(false)
   // The auction a BID_RECEIVED notification is about: one unread row per seller per auction is kept
   // up to date as bids arrive (a busy auction would otherwise bury everything else in the 50 rows
   // GET /notifications returns). null for every other type. No foreign key on purpose: it is a
   // grouping key, never joined, and must not stop an auction from being removed.
   auctionId String?
-  createdAt DateTime @default(now())
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime         @default(now())
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, isRead, createdAt])
 }
@@ -585,14 +655,14 @@ model SellerReview {
 }
 
 model AuditLog {
-  id          String   @id @default(cuid())
+  id          String          @id @default(cuid())
   actorUserId String?
-  action      String
-  entityType  String
+  action      AuditAction
+  entityType  AuditEntityType
   entityId    String
   metadata    Json?
-  createdAt   DateTime @default(now())
-  actor       User?    @relation("ActorAuditLogs", fields: [actorUserId], references: [id], onDelete: SetNull)
+  createdAt   DateTime        @default(now())
+  actor       User?           @relation("ActorAuditLogs", fields: [actorUserId], references: [id], onDelete: SetNull)
 }
 
 model PlatformSetting {

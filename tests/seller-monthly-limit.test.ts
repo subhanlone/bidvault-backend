@@ -14,6 +14,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { hash } from '@node-rs/bcrypt';
+import type { NotificationType } from '@prisma/client';
 import { resData, resError } from './helpers/api.js';
 
 vi.mock('resend', () => ({
@@ -117,7 +118,7 @@ async function limitsOf(token: string): Promise<Limits> {
   return resData<{ limits: Limits }>(res).limits;
 }
 
-const notificationsOf = (userId: string, type: string) => prisma.notification.count({ where: { userId, type } });
+const notificationsOf = (userId: string, type: NotificationType) => prisma.notification.count({ where: { userId, type } });
 
 beforeAll(async () => {
   await prisma.$connect();

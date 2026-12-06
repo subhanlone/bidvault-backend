@@ -721,7 +721,7 @@ export async function refundLockedSale(
   // the seller.
   const title = sale.auction.title;
   const { buyerRefund, sellerRefund } = refundViews(sale);
-  const sellerNotice = {
+  const sellerNotice: Prisma.NotificationCreateManyInput = {
     userId: sale.sellerId,
     type: 'SALE_REFUNDED',
     title: 'Sale refunded',
