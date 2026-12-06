@@ -307,6 +307,10 @@ model Listing {
   imageUrl        String?
   emoji           String?
   attributes      Json?
+  // When the seller first made the listing (added 2026-12-07). submittedAt is when it last went to
+  // review, and moves on a resubmission. Rows from before this column got their submittedAt, the
+  // closest date still known: for a listing already resubmitted, the first one was lost.
+  createdAt       DateTime      @default(now())
   submittedAt     DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
   // Set only on a Listing that auction-control.service's relistFromVoidedTransaction created: the
@@ -466,6 +470,10 @@ model Notification {
   title     String
   message   String
   isRead    Boolean          @default(false)
+  // When the user first read it (added 2026-12-07): set with isRead, never moved by reading it again.
+  // null on an unread one, and on one read before this column existed. Database CHECK
+  // Notification_readAt_check (hand-written in 20261207150000_row_timestamps): readAt only with isRead.
+  readAt    DateTime?
   // The auction a BID_RECEIVED notification is about: one unread row per seller per auction is kept
   // up to date as bids arrive (a busy auction would otherwise bury everything else in the 50 rows
   // GET /notifications returns). null for every other type. No foreign key on purpose: it is a
@@ -551,6 +559,11 @@ model AuctionTransaction {
   refundedBy            RefundedBy?
   refundNote            String?
   createdAt             DateTime                    @default(now())
+  // When the row last changed (added 2026-12-07). Set by Prisma Client on every update and
+  // updateMany; a raw SQL UPDATE must set it itself. The database default is for inserts from code
+  // that does not know the column. Rows from before it got the latest time they recorded:
+  // createdAt, paidAt, shippedAt, notShippedReportedAt or refundedAt.
+  updatedAt             DateTime                    @default(now()) @updatedAt
   // Restrict, not Cascade (DB concepts review F5, 2026-12-05): a sale is a record of its own, not
   // a part of the auction, so deleting an auction must not erase it silently.
   auction               Auction                     @relation(fields: [auctionId], references: [id], onDelete: Restrict)
