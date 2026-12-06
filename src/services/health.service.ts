@@ -1,6 +1,7 @@
 import { prisma } from '../db/prisma.js';
 import { redisConnection } from '../infra/redis.js';
 import { WORKER_HEARTBEAT_KEY } from '../infra/worker-heartbeat.js';
+import { CONSISTENCY_REPORT_KEY, ConsistencyReportSchema, type ConsistencyReport } from './consistency.service.js';
 
 /**
  * Dependency probes for GET /health.
@@ -63,22 +64,48 @@ export const probeRedis = (): Promise<Probe> => probe(() => redisConnection.ping
  * open past its end time with nothing else in the system saying why; this is what makes that
  * externally observable instead of only visible in a log nobody is tailing.
  */
-export async function getWorkerHeartbeatAgeSeconds(): Promise<number | null> {
+/**
+ * Reads a key the worker writes, or null when the read itself times out, which /health's dependency
+ * probes already report as Redis being down rather than hang the request on it.
+ */
+async function readWorkerKey(key: string): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const value = await Promise.race([
-      redisConnection.get(WORKER_HEARTBEAT_KEY),
+    return await Promise.race([
+      redisConnection.get(key),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('heartbeat read timed out')), PROBE_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new Error('worker key read timed out')), PROBE_TIMEOUT_MS);
       }),
     ]);
-    if (!value) return null;
-    const writtenAt = Number(value);
-    if (Number.isNaN(writtenAt)) return null;
-    return Math.max(0, Math.round((Date.now() - writtenAt) / 1000));
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function getWorkerHeartbeatAgeSeconds(): Promise<number | null> {
+  const value = await readWorkerKey(WORKER_HEARTBEAT_KEY);
+  if (!value) return null;
+  const writtenAt = Number(value);
+  if (Number.isNaN(writtenAt)) return null;
+  return Math.max(0, Math.round((Date.now() - writtenAt) / 1000));
+}
+
+/**
+ * The lifecycle worker's latest check of the derived values (DB concepts review F4,
+ * consistency.service.ts), or null when there is none yet, the read timed out, or what is stored
+ * is not a report.
+ */
+export async function getConsistencyReport(): Promise<ConsistencyReport | null> {
+  const value = await readWorkerKey(CONSISTENCY_REPORT_KEY);
+  if (!value) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  const report = ConsistencyReportSchema.safeParse(parsed);
+  return report.success ? report.data : null;
 }

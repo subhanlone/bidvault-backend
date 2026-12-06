@@ -309,6 +309,22 @@ const ProbeDto = z.object({
   latencyMs: z.number().int().nonnegative(),
 });
 
+/**
+ * The lifecycle worker's check of three stored values against the rows they are derived from (DB
+ * concepts review F4, services/consistency.service.ts). Each count is how many rows disagree.
+ */
+export const ConsistencyReportDto = z
+  .object({
+    checkedAt: isoDateTime,
+    /** Users whose ledgerBalance is not the sum of their ledger entries. */
+    ledgerBalance: z.number().int().nonnegative(),
+    /** Auctions whose bidCount is not the number of their bids. */
+    bidCount: z.number().int().nonnegative(),
+    /** Auctions whose currentBid is not their highest bid, or their startPrice with no bids. */
+    currentBid: z.number().int().nonnegative(),
+  })
+  .meta({ id: 'ConsistencyReport' });
+
 export const HealthDto = z
   .object({
     // Always 'ok' when the process is answering at all. Dependency trouble is reported in
@@ -335,6 +351,14 @@ export const HealthDto = z
      * BV-012.
      */
     workerHeartbeatAgeSeconds: z.number().int().nonnegative().nullable(),
+    /**
+     * The lifecycle worker's latest check of three stored values against the rows they are
+     * derived from (DB concepts review F4): how many users' ledgerBalance is not the sum of their
+     * ledger entries, and how many auctions' bidCount or currentBid disagrees with their bids. Zero
+     * in a healthy deployment; the worker logs the ids of any it finds and changes nothing. null
+     * until the worker has checked once, or when the read timed out.
+     */
+    consistency: ConsistencyReportDto.nullable(),
   })
   .meta({ id: 'Health' });
 

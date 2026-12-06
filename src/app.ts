@@ -25,7 +25,7 @@ import { ok, fail } from './utils/response.js';
 import { asyncHandler } from './utils/async-handler.js';
 import { prisma } from './db/prisma.js';
 import { REVENUE_STATUSES } from './services/fulfillment.service.js';
-import { probeDatabase, probeRedis, getWorkerHeartbeatAgeSeconds } from './services/health.service.js';
+import { probeDatabase, probeRedis, getWorkerHeartbeatAgeSeconds, getConsistencyReport } from './services/health.service.js';
 import { document } from './openapi/document.js';
 import { AppError } from './errors/app-error.js';
 import { globalRateLimit } from './middleware/rate-limit.js';
@@ -144,10 +144,11 @@ export function createApp() {
       fail(res, 'Shutting down.', 503);
       return;
     }
-    const [database, redis, workerHeartbeatAgeSeconds] = await Promise.all([
+    const [database, redis, workerHeartbeatAgeSeconds, consistency] = await Promise.all([
       probeDatabase(),
       probeRedis(),
       getWorkerHeartbeatAgeSeconds(),
+      getConsistencyReport(),
     ]);
     ok(res, {
       status: 'ok',
@@ -157,6 +158,7 @@ export function createApp() {
       dependencies: { database, redis },
       contractViolations: violationCount(),
       workerHeartbeatAgeSeconds,
+      consistency,
     });
   }));
 

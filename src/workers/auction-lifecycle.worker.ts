@@ -19,6 +19,7 @@ import {
 import { findOverduePayments, voidOverduePayment } from '../services/auction-control.service.js';
 import { AI_VALUATION_QUEUE, type AiValuationJobData, type AiValuationJobName } from '../queues/ai-valuation.queue.js';
 import { runAiValuation } from '../services/ai/run-ai-valuation.js';
+import { runConsistencyCheck } from '../services/consistency.service.js';
 
 // BV-025: close-auction.ts sends email through email.service.ts, which reads
 // emailNotifsEnabled via getPlatformSettings() -- this process needs the same cross-process
@@ -243,6 +244,32 @@ async function autoVoidOverduePayments(): Promise<void> {
 const paymentSweepTimer = setInterval(() => void autoVoidOverduePayments(), RECONCILE_INTERVAL_MS);
 paymentSweepTimer.unref();
 
+/**
+ * DB concepts review F4: User.ledgerBalance, Auction.bidCount and Auction.currentBid are stored
+ * copies of what other rows add up to. runConsistencyCheck() compares them, logs any row that
+ * disagrees and leaves the counts for GET /health; it changes nothing. Hourly, and once at start so
+ * /health has a report soon after a deploy: a drift is a bug to find, not an emergency, and each
+ * check reads every bid and ledger entry.
+ */
+const CONSISTENCY_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+let consistencyCheckInFlight = false;
+
+async function checkDerivedValues(): Promise<void> {
+  if (consistencyCheckInFlight) return;
+  consistencyCheckInFlight = true;
+  try {
+    await runConsistencyCheck();
+  } catch (error) {
+    console.error('[consistency] Check failed:', error);
+  } finally {
+    consistencyCheckInFlight = false;
+  }
+}
+
+void checkDerivedValues();
+const consistencyTimer = setInterval(() => void checkDerivedValues(), CONSISTENCY_CHECK_INTERVAL_MS);
+consistencyTimer.unref();
+
 const heartbeatTimer = setInterval(writeHeartbeat, WORKER_HEARTBEAT_INTERVAL_MS);
 heartbeatTimer.unref();
 
@@ -251,6 +278,7 @@ async function shutdown() {
   clearInterval(fulfillmentSweepTimer);
   clearInterval(notShippedSweepTimer);
   clearInterval(paymentSweepTimer);
+  clearInterval(consistencyTimer);
   clearInterval(heartbeatTimer);
   await worker.close();
   await aiValuationWorker.close();

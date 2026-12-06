@@ -461,7 +461,11 @@ const documentInput = {
     // already has) and for the four hours settings (2,147,483,647, the integer column's own limit).
     // A value above those already failed, as a 500 from the database; it is now a 400 naming the
     // setting. Nothing the server could ever store is refused.
-    version: '14.3.0',
+    //
+    // 14.4.0, 2026-12-07, minor (additive): GET /health gains `consistency`, the lifecycle worker's
+    // latest check of User.ledgerBalance, Auction.bidCount and Auction.currentBid against the rows
+    // they are derived from (DB concepts review F4). null until the worker has checked once.
+    version: '14.4.0',
     description:
       'Auction platform API. Generated from the Zod schemas the server actually validates ' +
       'and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\n' +
