@@ -40,7 +40,10 @@ draining. The migration must accept what the old code writes.
 
 - **Expand.** Add what is new, so that old code and new code both work. For a text to enum change
   (as in #68), every value the old code can write must already be in the enum.
-- **Contract.** Remove what is old in a *later* deploy, once no running code uses it.
+- **Contract.** Remove what is old in a *later* deploy, once no running code uses it. First stop the
+  code using it, then drop it in the deploy after that. Prisma Client selects every field of a
+  model, so code that never mentions a column still reads it. Mark the field `@ignore` in the
+  stop-using deploy, which takes it out of the client, and drop it in the next one.
 
 #68 converted three text columns to enums in one step. That was safe only because every value any
 deployed code could write was already in the enum (checked against the full git history). Do not
@@ -50,7 +53,7 @@ rely on that. When it cannot be shown, split the change.
 
 | Expanded in | Still to do | When |
 |---|---|---|
-| `20261207120000_transaction_previous_winner` (DB concepts review F2) | Copy `AuctionTransaction.previousWinnerIds` into `TransactionPreviousWinner` once more (`ON CONFLICT DO NOTHING`), drop the column, then delete `mergePreviousWinners` and read only the table | Once the expand deploy is live in production |
+| `20261207120000_transaction_previous_winner` (DB concepts review F2). Code moved to the table and the array copied again in `20261207130000_previous_winner_recopy`; the field is `@ignore` | Drop the column `AuctionTransaction.previousWinnerIds` and remove the field from `schema.prisma` | Once `20261207130000` is live in production. Not in the same deploy: the API still running from before selects the column until then |
 
 ## What Prisma cannot see
 

@@ -5,9 +5,9 @@
  * no foreign key, so nothing made sure the ids were real users. TransactionPreviousWinner holds one
  * row per person, in order, with a foreign key to the sale and to the user.
  *
- * This is the expand step (MIGRATIONS.md). For one deploy the array stays and is still written, and
- * a read takes both, because API code from before this change may still be running and knows only
- * the array. The array is dropped in the next PR.
+ * The array is no longer read or written: the field is @ignore in the schema, so Prisma Client
+ * never selects it, and the next PR drops the column. The test at the end drops it inside a
+ * transaction that is rolled back, to show the code already works without it.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -65,7 +65,7 @@ const previousRows = () =>
   });
 
 describe('a second-chance offer records who the sale was taken from', () => {
-  it('writes one row per person, in order, and keeps the array in step for this deploy', async () => {
+  it('writes one row per person, in order', async () => {
     await bid(w.otherBuyer.id, 7_000);
     await bid(thirdBuyerId, 6_000);
     await voidSale();
@@ -78,7 +78,6 @@ describe('a second-chance offer records who the sale was taken from', () => {
       { userId: w.buyer.id, position: 1 },
       { userId: w.otherBuyer.id, position: 2 },
     ]);
-    expect((await sale()).previousWinnerIds).toEqual([w.buyer.id, w.otherBuyer.id]);
   });
 
   it('never offers the sale back to someone recorded only in the table', async () => {
@@ -90,23 +89,6 @@ describe('a second-chance offer records who the sale was taken from', () => {
     });
 
     expect((await offer()).kind).toBe('no-other-bidder');
-  });
-
-  it('never offers it back to someone recorded only in the array, and copies them into the table', async () => {
-    // What API code from before this change writes during the deploy overlap: the array alone.
-    await bid(w.otherBuyer.id, 7_000);
-    await bid(thirdBuyerId, 6_000);
-    await prisma.auctionTransaction.update({
-      where: { id: w.transactionId },
-      data: { status: 'VOIDED', previousWinnerIds: [w.otherBuyer.id] },
-    });
-
-    expect((await offer()).kind).toBe('ok');
-    expect((await sale()).winnerId).toBe(thirdBuyerId);
-    expect(await previousRows()).toEqual([
-      { userId: w.otherBuyer.id, position: 1 },
-      { userId: w.buyer.id, position: 2 },
-    ]);
   });
 });
 
@@ -136,5 +118,30 @@ describe('the database keeps the list honest', () => {
         data: { transactionId: w.transactionId, userId: w.otherBuyer.id, position: 0 },
       }),
     ).rejects.toThrow('TransactionPreviousWinner_position_check');
+  });
+});
+
+describe('nothing reads the old array any more', () => {
+  // What the next PR's migration does, tried here in a transaction that is always rolled back:
+  // drop the column, then read sales the way the app does. A read that still asked for the column
+  // would fail with "column does not exist"; @ignore keeps Prisma Client from asking.
+  it('reads a sale, with its earlier winners, once the column is gone', async () => {
+    await prisma.transactionPreviousWinner.create({
+      data: { transactionId: w.transactionId, userId: w.otherBuyer.id, position: 1 },
+    });
+    const rollback = new Error('rollback');
+    let seen: unknown;
+    const attempt = prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`ALTER TABLE "AuctionTransaction" DROP COLUMN "previousWinnerIds"`);
+      const sales = await tx.auctionTransaction.findMany({
+        where: { id: w.transactionId },
+        include: { previousWinners: { orderBy: { position: 'asc' }, select: { userId: true } } },
+      });
+      await tx.auction.findUniqueOrThrow({ where: { id: w.closedAuctionId }, include: { transactions: true } });
+      seen = sales[0]?.previousWinners;
+      throw rollback;
+    });
+    await expect(attempt).rejects.toBe(rollback);
+    expect(seen).toEqual([{ userId: w.otherBuyer.id }]);
   });
 });

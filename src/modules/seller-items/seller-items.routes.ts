@@ -9,7 +9,7 @@ import { escapeLike } from '../../utils/escape-like.js';
 import { SELLER_ITEMS_SEARCH_MAX } from '../../openapi/requests.js';
 import type { SellerItemDtoType, SellerItemsSummaryDtoType } from '../../openapi/schemas.js';
 import { buildWatcherCountMap } from '../auctions/auction-dto.js';
-import { findNextBidAmounts, mergePreviousWinners } from '../../services/auction-control.service.js';
+import { findNextBidAmounts } from '../../services/auction-control.service.js';
 import { disputeResponseDueAt, shipByFields } from '../../services/fulfillment.service.js';
 import { getPlatformSettings } from '../../services/settings.service.js';
 import { sellerLimits } from '../../services/seller-limit.service.js';
@@ -150,7 +150,7 @@ async function toDtos(rows: ItemRow[]): Promise<SellerItemDtoType[]> {
     const auction = row.auction ?? undefined;
     const sale = auction?.transactions[0];
     return auction && sale && deriveStage(factsOf(row, false)) === 'PAYMENT_DEFAULTED'
-      ? [{ auctionId: auction.id, excludeBuyerIds: [...mergePreviousWinners(sale.previousWinners, sale.previousWinnerIds), sale.winnerId] }]
+      ? [{ auctionId: auction.id, excludeBuyerIds: [...sale.previousWinners.map((p) => p.userId), sale.winnerId] }]
       : [];
   });
 
