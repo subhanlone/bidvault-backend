@@ -325,6 +325,9 @@ model Listing {
   seller          User          @relation("SellerListings", fields: [sellerId], references: [id])
   auction         Auction?
 
+  // What Auction's composite foreign key points at (F4, see Auction.listing). id alone is already
+  // unique; this only lets the database check that the seller copied onto the auction is this one.
+  @@unique([id, sellerId])
   @@index([status, submittedAt])
   @@index([sellerId, submittedAt])
 }
@@ -362,7 +365,10 @@ model Auction {
   endTime      DateTime
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
-  listing      Listing              @relation(fields: [listingId], references: [id])
+  // Composite (DB concepts review F4, 2026-12-07): sellerId is a copy of the listing's seller, and
+  // the database now holds it to that. ON UPDATE RESTRICT: changing either copy alone is refused,
+  // instead of the change spreading to this row unnoticed.
+  listing      Listing              @relation(fields: [listingId, sellerId], references: [id, sellerId], onUpdate: Restrict)
   seller       User                 @relation("SellerAuctions", fields: [sellerId], references: [id])
   bids         Bid[]
   watchlistBy  Watchlist[]
@@ -371,6 +377,11 @@ model Auction {
   reports      ListingReport[]
   aiValuation  AiValuation?
 
+  // What AuctionTransaction's composite foreign key points at (F4).
+  @@unique([id, sellerId])
+  // Prisma requires this for a one-to-one relation on composite fields (F4). The first column is
+  // already unique on its own, so it adds no rule, only an index.
+  @@unique([listingId, sellerId])
   @@index([status, endTime])
   // The browse sorts (price, bid count, newest) each page by keyset on one of these plus id, so
   // each sort reads an index in order instead of sorting every live auction.
@@ -566,7 +577,8 @@ model AuctionTransaction {
   updatedAt             DateTime                    @default(now()) @updatedAt
   // Restrict, not Cascade (DB concepts review F5, 2026-12-05): a sale is a record of its own, not
   // a part of the auction, so deleting an auction must not erase it silently.
-  auction               Auction                     @relation(fields: [auctionId], references: [id], onDelete: Restrict)
+  // Composite (F4): sellerId is a copy of the auction's seller, held to it by the database.
+  auction               Auction                     @relation(fields: [auctionId, sellerId], references: [id, sellerId], onDelete: Restrict, onUpdate: Restrict)
   // Restrict, not Cascade (BV-018): a financial record must not disappear because the row it
   // references did. There is no account-deletion route yet, so nothing currently exercises
   // this, but the moment one exists it can only be anonymise-in-place — clear the PII fields,
@@ -580,6 +592,11 @@ model AuctionTransaction {
   previousWinners       TransactionPreviousWinner[]
 
   @@unique([auctionId])
+  // What LedgerEntry's and SellerReview's composite foreign keys point at (F4). id alone is
+  // already unique. winnerId changes on a second-chance offer, which happens only to a VOIDED
+  // sale, and a review needs a DELIVERED one, so the RESTRICT below never stops that change.
+  @@unique([id, sellerId])
+  @@unique([id, auctionId, winnerId, sellerId])
   @@index([sellerId, status])
   @@index([winnerId])
 }
@@ -620,8 +637,12 @@ model LedgerEntry {
   amount        Int
   createdAt     DateTime           @default(now())
   seller        User               @relation(fields: [sellerId], references: [id], onDelete: Restrict)
-  transaction   AuctionTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  // Composite (F4): sellerId is a copy of the sale's seller, held to it by the database.
+  transaction   AuctionTransaction @relation(fields: [transactionId, sellerId], references: [id, sellerId], onDelete: Restrict, onUpdate: Restrict)
 
+  // Prisma requires this for a one-to-one relation on composite fields (F4). The first column is
+  // already unique on its own, so it adds no rule, only an index.
+  @@unique([transactionId, sellerId])
   @@index([sellerId, createdAt])
 }
 
@@ -715,11 +736,16 @@ model SellerReview {
   // Restrict, not Cascade (F5): a review is the buyer's record about a sale. Accounts are
   // anonymised, never deleted, and the buyer removes their own review explicitly, so nothing should
   // delete one as a side effect of deleting the sale, the auction or a user.
-  transaction   AuctionTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  // Composite (F4): auctionId, buyerId and sellerId are copies of the sale's auction, winner and
+  // seller, and the database holds them to it. ON UPDATE RESTRICT, as on Auction.listing.
+  transaction   AuctionTransaction @relation(fields: [transactionId, auctionId, buyerId, sellerId], references: [id, auctionId, winnerId, sellerId], onDelete: Restrict, onUpdate: Restrict)
   auction       Auction            @relation(fields: [auctionId], references: [id], onDelete: Restrict)
   buyer         User               @relation("BuyerReviews", fields: [buyerId], references: [id], onDelete: Restrict)
   seller        User               @relation("SellerReviews", fields: [sellerId], references: [id], onDelete: Restrict)
 
+  // Prisma requires this for a one-to-one relation on composite fields (F4). The first column is
+  // already unique on its own, so it adds no rule, only an index.
+  @@unique([transactionId, auctionId, buyerId, sellerId])
   @@index([sellerId, createdAt])
 }
 

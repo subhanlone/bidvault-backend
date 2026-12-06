@@ -213,9 +213,10 @@ router.get(
         comment: r.comment,
         buyerName: r.buyer.name,
         itemTitle: r.auction.title,
-        // A review can only be written by the buyer of a delivered sale (POST /reviews), so this is
-        // true for every review written today. It is read from the data and not assumed: a sale
-        // that was later offered on to another bidder no longer belongs to this reviewer.
+        // A review can only be written by the buyer of a delivered sale (POST /reviews), and since
+        // DB concepts review F4 the database holds a review's buyerId to its sale's winnerId (a
+        // composite foreign key, ON UPDATE RESTRICT), so this is always true. It is still read from
+        // the data rather than assumed, and kept in the API, where removing it would break clients.
         verifiedPurchase: r.transaction.winnerId === r.buyerId,
         createdAt: r.createdAt.toISOString(),
         // C6, Phase 7.

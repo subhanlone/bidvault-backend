@@ -14,7 +14,7 @@ were all about this. Companion to [COMPATIBILITY.md](./COMPATIBILITY.md), which 
   last applied, so for a while old worker code can run on the new schema, or new worker code on
   the old one.
 
-## Before adding a CHECK, NOT NULL or UNIQUE to a table that has rows
+## Before adding a CHECK, NOT NULL, UNIQUE or FOREIGN KEY to a table that has rows
 
 `ADD CONSTRAINT` checks every existing row. One row that breaks the rule fails the migration, and
 the API then stays down (above). Do one of these:

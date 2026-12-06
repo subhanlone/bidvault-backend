@@ -245,12 +245,15 @@ describe("a seller's public reviews", () => {
     expect(takeViolations()).toEqual([]);
   });
 
-  it('marks a review as a verified purchase only when its writer is the buyer of that sale', async () => {
+  it('marks a review as a verified purchase, and its sale cannot change hands afterwards', async () => {
     await reviewTheSale(5);
     expect((await reviewsOf()).data.reviews[0].verifiedPurchase).toBe(true);
-    // The sale was offered on to the next bidder after the review was written.
-    await prisma.auctionTransaction.update({ where: { id: w.transactionId }, data: { winnerId: w.otherBuyer.id } });
-    expect((await reviewsOf()).data.reviews[0].verifiedPurchase).toBe(false);
+    // A reviewed sale moving to another buyer is now refused by the database (DB concepts review
+    // F4): the review's buyerId is held to the sale's winnerId. The flag stays true.
+    await expect(
+      prisma.auctionTransaction.update({ where: { id: w.transactionId }, data: { winnerId: w.otherBuyer.id } }),
+    ).rejects.toThrow('SellerReview_transactionId_auctionId_buyerId_sellerId_fkey');
+    expect((await reviewsOf()).data.reviews[0].verifiedPurchase).toBe(true);
   });
 
   it('shows the reviewer by real name, and carries no id or e-mail', async () => {
