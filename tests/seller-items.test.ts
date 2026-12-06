@@ -191,7 +191,9 @@ async function seedItem(stage: Stage, o: SeedOptions = {}): Promise<Seeded> {
       reservePrice: listing.reservePrice,
       reserveMet: spec.auction.reserveMet ?? null,
       minIncrement: listing.minIncrement,
-      currentBid: 1_000,
+      // A sale (reserve met) closed at the winning bid, which is the sale's finalAmount below; the
+      // database refuses "reserve met" with a top bid under the 1,500 reserve (Auction_reserveMet_check).
+      currentBid: spec.auction.reserveMet === true ? 8_000 : 1_000,
       bidCount: spec.auction.bidCount ?? 0,
       status: spec.auction.status,
       startTime: new Date(now - 5 * DAY),
