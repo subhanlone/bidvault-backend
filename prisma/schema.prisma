@@ -192,7 +192,8 @@ enum NotificationType {
   SELLER_BANK_CHANGE_REJECTED
 }
 
-// Every action the code has ever recorded (checked against the full git history on 2026-12-06).
+// Every action the code records, or is about to record (the first 21 were checked against the full git
+// history on 2026-12-06; the seller KYC ones were added with their migration, ahead of the code).
 // Not part of the API: no route returns audit entries.
 enum AuditAction {
   AUCTION_CANCELLED
@@ -852,7 +853,7 @@ model SellerVerification {
   id                    String            @id @default(cuid())
   userId                String
   status                KycStatus         @default(PENDING)
-  kind                  KycSubmissionKind @default(FIRST)
+  kind                  KycSubmissionKind
   // Set when an admin asks for new documents on an approved row (6.12).
   reverifyReason        KycRejectReason?
   reverifyNote          String?
@@ -866,7 +867,8 @@ model SellerVerification {
   // Cloudinary public ids, never URLs; null once the images are deleted.
   cnicFrontPublicId     String?
   cnicBackPublicId      String?
-  // The bank row submitted with this verification. Restrict: approving or rejecting one decides both.
+  // The bank row submitted with this verification. Restrict: a bank row cannot be deleted while a
+  // verification points at it.
   bankAccountId         String
   submittedAt           DateTime          @default(now())
   reviewedAt            DateTime?

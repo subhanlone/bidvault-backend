@@ -10,7 +10,6 @@
  * exclusion constraint is not a unique index, so it surfaces as a raw 23P01 whose message names it.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Prisma } from '@prisma/client';
 
 vi.mock('resend', () => ({
   Resend: class {
@@ -98,19 +97,29 @@ const refusal = async (write: () => Promise<unknown>) => {
   throw new Error('the write was accepted');
 };
 
+/** A raw insert for user B, since the exclusion constraint surfaces as a raw 23P01, not a Prisma code. */
+const insertForB = async (status: KycStatus, fingerprint: string | null) => {
+  const second = await bank(b);
+  return prisma.$executeRawUnsafe(
+    `INSERT INTO "SellerVerification" ("id", "userId", "status", "kind", "cnicEncrypted", "cnicFingerprint", "cnicLast4",
+       "cnicFrontPublicId", "cnicBackPublicId", "bankAccountId")
+     VALUES ('kyc-b-probe', $1, '${status}', 'FIRST', 'v1:fake:fake:fake', $2, '0000', 'front', 'back', $3)`,
+    b,
+    fingerprint,
+    second.id,
+  );
+};
+
 describe('one CNIC, one person (SellerVerification_cnic_one_holder)', () => {
-  it('refuses the same fingerprint on two users', async () => {
-    await verification(a, 'PENDING');
-    const second = await bank(b);
-    const err = await refusal(() =>
-      prisma.$executeRaw`
-        INSERT INTO "SellerVerification" ("id", "userId", "status", "kind", "cnicEncrypted", "cnicFingerprint", "cnicLast4",
-          "cnicFrontPublicId", "cnicBackPublicId", "bankAccountId")
-        VALUES ('kyc-b-probe', ${b}, 'PENDING', 'FIRST', 'v1:fake:fake:fake', ${FINGERPRINT}, '0000', 'front', 'back', ${second.id})`,
-    );
-    expect(err.message).toContain('23P01');
-    expect(err.message).toContain('SellerVerification_cnic_one_holder');
-  });
+  it.each(['PENDING', 'APPROVED', 'REVERIFY_REQUIRED'] as const)(
+    'refuses the same fingerprint on a second user while the first holds it as %s',
+    async (heldAs) => {
+      await verification(a, heldAs);
+      const err = await refusal(() => insertForB('PENDING', FINGERPRINT));
+      expect(err.message).toContain('23P01');
+      expect(err.message).toContain('SellerVerification_cnic_one_holder');
+    },
+  );
 
   it('allows one user to hold one fingerprint twice', async () => {
     await verification(a, 'REVERIFY_REQUIRED');
@@ -118,18 +127,23 @@ describe('one CNIC, one person (SellerVerification_cnic_one_holder)', () => {
     expect(await prisma.sellerVerification.count({ where: { userId: a, cnicFingerprint: FINGERPRINT } })).toBe(2);
   });
 
-  it('frees the CNIC once a row ends', async () => {
-    const first = await verification(a, 'PENDING');
-    await prisma.sellerVerification.update({ where: { id: first.id }, data: { status: 'ENDED' } });
-    await verification(b, 'PENDING');
+  it.each(['ENDED', 'SUPERSEDED', 'REJECTED'] as const)('frees the CNIC once the first row is %s', async (over) => {
+    await verification(a, over);
+    await insertForB('PENDING', FINGERPRINT);
     expect(await prisma.sellerVerification.count({ where: { cnicFingerprint: FINGERPRINT } })).toBe(2);
   });
 
-  it('does not hold a CNIC for a rejected row, or one whose fingerprint was purged', async () => {
-    await verification(a, 'REJECTED');
-    await verification(a, 'ENDED', null);
-    await verification(b, 'PENDING');
-    expect(await prisma.sellerVerification.count({ where: { status: 'PENDING' } })).toBe(1);
+  it('frees the CNIC when a held row moves to ENDED', async () => {
+    const first = await verification(a, 'PENDING');
+    await prisma.sellerVerification.update({ where: { id: first.id }, data: { status: 'ENDED' } });
+    await insertForB('PENDING', FINGERPRINT);
+    expect(await prisma.sellerVerification.count({ where: { cnicFingerprint: FINGERPRINT } })).toBe(2);
+  });
+
+  it('holds nothing for a row whose fingerprint is NULL, even in a held status', async () => {
+    await verification(a, 'APPROVED', null);
+    await insertForB('PENDING', null);
+    expect(await prisma.sellerVerification.count({ where: { cnicFingerprint: null } })).toBe(2);
   });
 });
 
@@ -268,8 +282,7 @@ describe('foreign keys and defaults', () => {
 
   it('writes the optional columns as null until a decision is made', async () => {
     const v = await verification(a, 'PENDING');
-    const input: Prisma.SellerVerificationWhereUniqueInput = { id: v.id };
-    const row = await prisma.sellerVerification.findUniqueOrThrow({ where: input });
+    const row = await prisma.sellerVerification.findUniqueOrThrow({ where: { id: v.id } });
     expect(row).toMatchObject({
       reviewedAt: null,
       reviewedById: null,

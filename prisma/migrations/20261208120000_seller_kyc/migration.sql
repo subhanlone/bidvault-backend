@@ -77,7 +77,7 @@ CREATE TABLE "SellerVerification" (
     "id" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
     "status" "KycStatus" NOT NULL DEFAULT 'PENDING',
-    "kind" "KycSubmissionKind" NOT NULL DEFAULT 'FIRST',
+    "kind" "KycSubmissionKind" NOT NULL,
     "reverifyReason" "KycRejectReason",
     "reverifyNote" TEXT,
     "reverifyRequestedAt" TIMESTAMP(3),
