@@ -11051,7 +11051,17 @@
           "SELLER_REVOKED",
           "SELLER_RESTORED",
           "SELLER_LIMIT_CHANGED",
-          "SELLER_LIMIT_REQUESTED"
+          "SELLER_LIMIT_REQUESTED",
+          "SELLER_KYC_SUBMITTED",
+          "SELLER_KYC_APPROVED",
+          "SELLER_KYC_REJECTED",
+          "SELLER_KYC_REVERIFY_REQUESTED",
+          "SELLER_APPEAL_RECEIVED",
+          "SELLER_APPEAL_APPROVED",
+          "SELLER_APPEAL_REJECTED",
+          "SELLER_BANK_CHANGE_REQUESTED",
+          "SELLER_BANK_CHANGE_APPROVED",
+          "SELLER_BANK_CHANGE_REJECTED"
         ]
       },
       "NotificationRead": {
