@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
+import { checkKycEnv } from './kyc-env.js';
+import { KYC_ENVS } from './kyc.js';
 
 // There is no dotenv dependency here — .env has only ever reached process.env as a side
 // effect of importing @prisma/client, which bundles its own loader. That makes every
@@ -50,6 +52,13 @@ const schema = z.object({
   GROQ_API_KEY: optionalSecret,
   EBAY_APP_ID: optionalSecret,
   EBAY_CERT_ID: optionalSecret,
+  // Seller KYC (docs/superpowers/specs/2026-12-05-seller-kyc-design.md 6.3, 6.8). Required: without
+  // the keys nothing could be stored or compared. The keys are 32 random bytes, base64, and must
+  // differ; checkKycEnv (config/kyc-env.ts) enforces that below. KYC_ENV picks the Cloudinary folder
+  // and the pool of records, and is deliberately not derived from NODE_ENV.
+  KYC_ENCRYPTION_KEY: z.string().min(1),
+  KYC_FINGERPRINT_KEY: z.string().min(1),
+  KYC_ENV: z.enum(KYC_ENVS),
   JWT_ACCESS_SECRET: z.string().min(16),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_SECRET: z.string().min(16),
@@ -96,6 +105,14 @@ const parsed = schema.safeParse(process.env);
 
 if (!parsed.success) {
   console.error('Invalid environment variables:', z.flattenError(parsed.error).fieldErrors);
+  process.exit(1);
+}
+
+// Key length, base64 and key distinctness are not expressible per field. The messages name the
+// variable and never carry its value.
+const kycProblems = checkKycEnv(process.env);
+if (kycProblems.length > 0) {
+  console.error(`Invalid KYC environment variables:\n  ${kycProblems.join('\n  ')}`);
   process.exit(1);
 }
 

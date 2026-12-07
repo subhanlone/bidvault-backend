@@ -29,6 +29,10 @@ env:
   # config/env.ts requires at least 16 characters for both JWT secrets.
   JWT_ACCESS_SECRET: ci-placeholder-not-a-real-secret
   JWT_REFRESH_SECRET: ci-placeholder-not-a-real-secret
+  # config/env.ts requires two different 32-byte base64 keys and a KYC_ENV. Random throwaway values.
+  KYC_ENCRYPTION_KEY: 7KlEqOy8sf55HX9awjbQPLLpuQbN8JjniNU05Rg4L3M=
+  KYC_FINGERPRINT_KEY: BcLQjK9ULJP/mkQXPD85dt683WC4NK+vgDDFrghMwXs=
+  KYC_ENV: test
 
 defaults:
   run:
