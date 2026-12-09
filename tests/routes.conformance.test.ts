@@ -949,6 +949,17 @@ describe('seller KYC (behaviour is in tests/kyc-submit.test.ts)', () => {
     expect(res.status).toBe(409);
   });
 
+  it('POST /admin/seller-verifications/{id}/request-reverification', async () => {
+    hit('post', '/admin/seller-verifications/{id}/request-reverification');
+    const id = (await prisma.sellerVerification.findFirstOrThrow({ where: { userId: w.seller.id, status: 'APPROVED' } })).id;
+    const res = await request(app)
+      .post(api(`/admin/seller-verifications/${id}/request-reverification`))
+      .set(auth(w.admin.token))
+      .send({ reason: 'CNIC_EXPIRED' });
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('REVERIFY_REQUIRED');
+  });
+
   // Bank account changes (behaviour is in tests/kyc-bank-change.test.ts). The seeded seller has an
   // approved KYC, so it may ask for a change.
   const NEW_PAYOUT_ACCOUNT = { bankName: 'Meezan Bank Limited', accountTitle: 'Test Seller', iban: 'PK48MEZN0002020101234567' };

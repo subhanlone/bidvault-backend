@@ -7,11 +7,16 @@ import { deleteKycImages, privateImageUrl } from './kyc-storage.service.js';
 import { KycOperationError, latestPauseReason } from './seller-kyc.service.js';
 import {
   dispatchEmail,
+  sendAppealRejectedEmail,
   sendBankChangeApprovedEmail,
   sendBankChangeRejectedEmail,
   sendKycApprovedEmail,
   sendKycRejectedEmail,
+  sendKycReverifyRequestedEmail,
+  sendSellingRestoredEmail,
 } from './email.service.js';
+import { restoreSellerInTx } from './seller-admin.service.js';
+import { invalidateUserStatusCache } from './user-status.service.js';
 
 /**
  * The admin side of KYC (spec 6.7): the queue, the detail (the only place the numbers are
@@ -210,18 +215,39 @@ interface LockedVerification {
   cnicBackPublicId: string | null;
 }
 
+interface LockedOwner {
+  isSeller: boolean;
+  sellerRevokedAt: Date | null;
+}
+
 /**
- * Locks the user row, then the verification row (the Global Constraints' order), and returns the
- * verification only while it is still PENDING and still this user's.
+ * Locks the user row, then the verification row (the Global Constraints' order). Returns both, or
+ * null when the row is gone or not this user's.
  */
-async function lockPending(tx: Prisma.TransactionClient, id: string, userId: string): Promise<LockedVerification | null> {
-  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+async function lockRow(
+  tx: Prisma.TransactionClient,
+  id: string,
+  userId: string,
+): Promise<{ row: LockedVerification; user: LockedOwner } | null> {
+  const [user] = await tx.$queryRaw<LockedOwner[]>`
+    SELECT "isSeller", "sellerRevokedAt" FROM "User" WHERE id = ${userId} FOR UPDATE
+  `;
   const [row] = await tx.$queryRaw<LockedVerification[]>`
     SELECT id, "userId", status, kind, "bankAccountId", "cnicFrontPublicId", "cnicBackPublicId"
     FROM "SellerVerification" WHERE id = ${id} FOR UPDATE
   `;
-  if (!row || row.userId !== userId || row.status !== 'PENDING') return null;
-  return row;
+  if (!user || !row || row.userId !== userId) return null;
+  return { row, user };
+}
+
+/** lockRow, and the verification only while it is still PENDING. */
+async function lockPending(
+  tx: Prisma.TransactionClient,
+  id: string,
+  userId: string,
+): Promise<{ row: LockedVerification; user: LockedOwner } | null> {
+  const locked = await lockRow(tx, id, userId);
+  return locked && locked.row.status === 'PENDING' ? locked : null;
 }
 
 async function ownerOf(id: string): Promise<{ userId: string; email: string; name: string } | null> {
@@ -239,15 +265,29 @@ async function ownerOf(id: string): Promise<{ userId: string; email: string; nam
  * account and are checked per statement, so a row leaving APPROVED moves out BEFORE the new one
  * moves in: an earlier APPROVED or REVERIFY_REQUIRED verification becomes SUPERSEDED and an
  * earlier APPROVED bank row becomes REPLACED first.
+ *
+ * An APPEAL from a paused seller also lifts the pause, in this same transaction (spec 6.12): B5's
+ * restore runs first, through restoreSellerInTx, and a refusal ends the transaction before anything
+ * is written. If an admin already restored selling through B5 while the appeal waited, there is
+ * nothing to lift: the documents are approved as an ordinary KYC approval.
  */
 export async function approveVerification(id: string, adminId: string): Promise<KycDecisionResult> {
   const owner = await ownerOf(id);
   if (!owner) return { kind: 'not-found' };
 
   const now = new Date();
+  let restored = false;
   const outcome = await prisma.$transaction(async (tx): Promise<KycDecisionResult> => {
-    const row = await lockPending(tx, id, owner.userId);
-    if (!row) return { kind: 'conflict', message: ALREADY_DECIDED };
+    const locked = await lockPending(tx, id, owner.userId);
+    if (!locked) return { kind: 'conflict', message: ALREADY_DECIDED };
+    const { row, user } = locked;
+
+    if (row.kind === 'APPEAL' && !user.isSeller) {
+      const restore = await restoreSellerInTx(tx, row.userId, adminId, { notify: false });
+      if (restore.kind === 'not-found') return { kind: 'conflict', message: 'The seller account was not found.' };
+      if (restore.kind === 'refused') return { kind: 'conflict', message: restore.message };
+      restored = true;
+    }
 
     await tx.sellerVerification.updateMany({
       where: { userId: row.userId, id: { not: row.id }, status: { in: ['APPROVED', 'REVERIFY_REQUIRED'] } },
@@ -266,20 +306,39 @@ export async function approveVerification(id: string, adminId: string): Promise<
       data: { status: 'APPROVED', reviewedAt: now, reviewedById: adminId },
     });
     await tx.auditLog.create({
-      data: { actorUserId: adminId, action: 'SELLER_KYC_APPROVED', entityType: 'SellerVerification', entityId: row.id, metadata: { kind: row.kind } },
+      data: {
+        actorUserId: adminId,
+        action: restored ? 'SELLER_APPEAL_APPROVED' : 'SELLER_KYC_APPROVED',
+        entityType: 'SellerVerification',
+        entityId: row.id,
+        metadata: { kind: row.kind },
+      },
     });
     await tx.notification.create({
-      data: {
-        userId: row.userId,
-        type: 'SELLER_KYC_APPROVED',
-        title: 'Your identity is verified',
-        message: 'An admin approved your documents and payout account. You can list items.',
-      },
+      data: restored
+        ? {
+            userId: row.userId,
+            type: 'SELLER_APPEAL_APPROVED',
+            title: 'You can sell again',
+            message: 'An admin accepted your appeal and your new documents. Selling is restored: you can list items again.',
+          }
+        : {
+            userId: row.userId,
+            type: 'SELLER_KYC_APPROVED',
+            title: 'Your identity is verified',
+            message: 'An admin approved your documents and payout account. You can list items.',
+          },
     });
     return { kind: 'ok' };
   });
 
-  if (outcome.kind === 'ok') dispatchEmail(sendKycApprovedEmail(owner), `kyc-approved (${id})`);
+  if (outcome.kind !== 'ok') return outcome;
+  if (restored) {
+    invalidateUserStatusCache(owner.userId);
+    dispatchEmail(sendSellingRestoredEmail(owner), `appeal-approved (${id})`);
+  } else {
+    dispatchEmail(sendKycApprovedEmail(owner), `kyc-approved (${id})`);
+  }
   return outcome;
 }
 
@@ -301,9 +360,12 @@ export async function rejectVerification(
   const now = new Date();
   const rejectNote = note ?? null;
   let photos: string[] = [];
+  let appeal = false;
   const outcome = await prisma.$transaction(async (tx): Promise<KycDecisionResult> => {
-    const row = await lockPending(tx, id, owner.userId);
-    if (!row) return { kind: 'conflict', message: ALREADY_DECIDED };
+    const locked = await lockPending(tx, id, owner.userId);
+    if (!locked) return { kind: 'conflict', message: ALREADY_DECIDED };
+    const { row } = locked;
+    appeal = row.kind === 'APPEAL';
     photos = [row.cnicFrontPublicId, row.cnicBackPublicId].filter((p): p is string => p !== null);
 
     await tx.sellerVerification.update({
@@ -326,20 +388,101 @@ export async function rejectVerification(
     await tx.auditLog.create({
       data: { actorUserId: adminId, action: 'SELLER_KYC_REJECTED', entityType: 'SellerVerification', entityId: row.id, metadata: { kind: row.kind, reason } },
     });
+    // A rejected appeal leaves the seller paused; a rejected re-verification leaves the earlier row
+    // REVERIFY_REQUIRED. Either way the seller may send again.
     await tx.notification.create({
-      data: {
-        userId: row.userId,
-        type: 'SELLER_KYC_REJECTED',
-        title: 'Your documents were not accepted',
-        message: `${reasonWithNote(reason, rejectNote)} You can send new documents from your seller page.`,
-      },
+      data: appeal
+        ? {
+            userId: row.userId,
+            type: 'SELLER_APPEAL_REJECTED',
+            title: 'Your appeal was not accepted',
+            message: `${reasonWithNote(reason, rejectNote)} Selling stays paused. You can appeal again with new documents from your seller page.`,
+          }
+        : {
+            userId: row.userId,
+            type: 'SELLER_KYC_REJECTED',
+            title: 'Your documents were not accepted',
+            message: `${reasonWithNote(reason, rejectNote)} You can send new documents from your seller page.`,
+          },
     });
     return { kind: 'ok' };
   });
 
   if (outcome.kind === 'ok') {
     removePhotos(id, photos);
-    dispatchEmail(sendKycRejectedEmail(owner, KYC_REASON_TEXT[reason], rejectNote ?? undefined), `kyc-rejected (${id})`);
+    const send = appeal ? sendAppealRejectedEmail : sendKycRejectedEmail;
+    dispatchEmail(send(owner, KYC_REASON_TEXT[reason], rejectNote ?? undefined), `${appeal ? 'appeal' : 'kyc'}-rejected (${id})`);
+  }
+  return outcome;
+}
+
+/** What a rejected bank change is told when a re-verification takes its place (spec 6.12). */
+export const BANK_CHANGE_REVERIFY_NOTE = 'Replaced by re-verification';
+
+/**
+ * An admin asks a verified seller for new documents (spec 6.12). Only on an APPROVED row of a seller
+ * who is not paused: a paused seller's way back is the appeal. The row becomes REVERIFY_REQUIRED, so
+ * the listing gate closes; the approved bank account stays. A bank change still waiting is rejected,
+ * so the new documents can carry their own bank account.
+ */
+export async function requestReverification(
+  id: string,
+  adminId: string,
+  reason: KycRejectReason,
+  note?: string,
+): Promise<KycDecisionResult> {
+  const owner = await ownerOf(id);
+  if (!owner) return { kind: 'not-found' };
+
+  const now = new Date();
+  const reverifyNote = note ?? null;
+  const outcome = await prisma.$transaction(async (tx): Promise<KycDecisionResult> => {
+    const locked = await lockRow(tx, id, owner.userId);
+    if (!locked) return { kind: 'not-found' };
+    const { row, user } = locked;
+    if (user.sellerRevokedAt) {
+      return { kind: 'conflict', message: 'Selling is paused on this account; the seller can appeal with new documents instead.' };
+    }
+    if (row.status !== 'APPROVED') {
+      return { kind: 'conflict', message: 'Only an approved verification can be sent back for new documents.' };
+    }
+
+    await tx.sellerBankAccount.updateMany({
+      where: { userId: row.userId, status: 'PENDING', verifications: { none: {} } },
+      data: { status: 'REJECTED', rejectNote: BANK_CHANGE_REVERIFY_NOTE, reviewedAt: now, reviewedById: adminId, ibanEncrypted: null },
+    });
+    await tx.sellerVerification.update({
+      where: { id: row.id },
+      data: {
+        status: 'REVERIFY_REQUIRED',
+        reverifyReason: reason,
+        reverifyNote,
+        reverifyRequestedAt: now,
+        reverifyRequestedById: adminId,
+      },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorUserId: adminId,
+        action: 'SELLER_KYC_REVERIFY_REQUESTED',
+        entityType: 'SellerVerification',
+        entityId: row.id,
+        metadata: { reason },
+      },
+    });
+    await tx.notification.create({
+      data: {
+        userId: row.userId,
+        type: 'SELLER_KYC_REVERIFY_REQUESTED',
+        title: 'New identity documents needed',
+        message: `${reasonWithNote(reason, reverifyNote)} Send new photos of the same CNIC from your seller page; until then you cannot list new items.`,
+      },
+    });
+    return { kind: 'ok' };
+  });
+
+  if (outcome.kind === 'ok') {
+    dispatchEmail(sendKycReverifyRequestedEmail(owner, KYC_REASON_TEXT[reason], reverifyNote ?? undefined), `kyc-reverify (${id})`);
   }
   return outcome;
 }

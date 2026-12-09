@@ -15,6 +15,7 @@ import {
   listVerifications,
   rejectBankChange,
   rejectVerification,
+  requestReverification,
   type KycDecisionResult,
 } from '../../services/kyc-review.service.js';
 
@@ -87,6 +88,16 @@ router.post(
   validateBody(kycDecisionSchema),
   asyncHandler<z.infer<typeof kycDecisionSchema>>(async (req, res) => {
     answer(res, await rejectVerification(req.params.id, req.auth!.userId, req.body.reason, req.body.note), 'REJECTED');
+  }),
+);
+
+// An approved seller is asked for new documents (spec 6.12).
+router.post(
+  '/seller-verifications/:id/request-reverification',
+  requireAuth(['ADMIN']),
+  validateBody(kycDecisionSchema),
+  asyncHandler<z.infer<typeof kycDecisionSchema>>(async (req, res) => {
+    answer(res, await requestReverification(req.params.id, req.auth!.userId, req.body.reason, req.body.note), 'REVERIFY_REQUIRED');
   }),
 );
 

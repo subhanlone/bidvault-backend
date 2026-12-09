@@ -849,6 +849,27 @@ const documentInput = {
         },
       },
     },
+    '/admin/seller-verifications/{id}/request-reverification': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Ask an approved seller for new documents (spec 6.12), with a reason the seller is shown (OTHER needs a ' +
+          'note). APPROVED becomes REVERIFY_REQUIRED, so listing closes until new documents are approved; a ' +
+          'bank change still waiting is rejected. Refused for a paused seller (their way back is the appeal) ' +
+          'and for a row that is not APPROVED',
+        requestParams: { path: z.object({ id: z.string() }) },
+        requestBody: jsonRequest(R.kycDecisionSchema),
+        responses: {
+          200: okBody(S.KycDecisionDto, 'New documents requested'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('The seller is paused, or the row is not APPROVED'),
+        },
+      },
+    },
     '/admin/seller-bank-accounts': {
       get: {
         tags: ['Admin'],

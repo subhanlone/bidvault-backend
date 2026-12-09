@@ -76,6 +76,16 @@ describe('the seller emails', () => {
   });
 });
 
+describe('the selling-paused email (seller KYC 6.9)', () => {
+  it('tells the seller they can appeal with new documents, and drops the old last line', async () => {
+    await email.sendSellingPausedEmail(seller, 'Buyers reported fake items.', false);
+
+    const html = htmlTo(seller.email);
+    expect(html).toContain('You can appeal with new documents from your seller page, or contact support if you believe this is a mistake.');
+    expect(html).not.toContain('>Contact support if you believe this is a mistake.<');
+  });
+});
+
 describe('the refund emails', () => {
   // The e-mails take the refunded sale itself and word each side from it, so the buyer's view can
   // never be handed to the seller by mistake.

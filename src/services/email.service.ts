@@ -262,7 +262,7 @@ export async function sendSellingPausedEmail(
     </table>
     ${divider()}
     ${p(`Listings waiting for review were withdrawn. ${endedLiveAuctions ? 'Your live auctions were ended.' : 'Your live auctions will finish as normal.'} Sales you have already made continue: ship them and answer any dispute as usual.`)}
-    ${p('Contact support if you believe this is a mistake.')}
+    ${p('You can appeal with new documents from your seller page, or contact support if you believe this is a mistake.')}
     `,
   ));
 }
@@ -292,6 +292,40 @@ export async function sendKycRejectedEmail(to: { email: string; name: string }, 
     </table>
     ${divider()}
     ${p('You can take new photos and send them again from your seller page.')}
+    `,
+  ));
+}
+
+export async function sendKycReverifyRequestedEmail(to: { email: string; name: string }, reasonText: string, note?: string): Promise<void> {
+  await send(to.email, 'BidVault needs new identity documents from you', base(
+    'New documents needed',
+    `
+    ${h1('Please send new identity documents')}
+    ${p(`Hi ${to.name}, an administrator asked you to verify your identity again. Until you do, you cannot list new items; your running auctions, sales and payouts carry on.`)}
+    ${divider()}
+    <table width="100%" cellpadding="0" cellspacing="0">
+      ${infoRow('Reason', reasonText)}
+      ${note ? infoRow('Note', note) : ''}
+    </table>
+    ${divider()}
+    ${p('Take new photos of the same CNIC and send them from your seller page.')}
+    `,
+  ));
+}
+
+export async function sendAppealRejectedEmail(to: { email: string; name: string }, reasonText: string, note?: string): Promise<void> {
+  await send(to.email, 'Your BidVault selling appeal was not accepted', base(
+    'Appeal not accepted',
+    `
+    ${h1('Your appeal was not accepted')}
+    ${p(`Hi ${to.name}, an administrator could not accept the documents you sent with your appeal, so selling stays paused on your account.`)}
+    ${divider()}
+    <table width="100%" cellpadding="0" cellspacing="0">
+      ${infoRow('Reason', reasonText)}
+      ${note ? infoRow('Note', note) : ''}
+    </table>
+    ${divider()}
+    ${p('You can appeal again with new documents from your seller page, or contact support.')}
     `,
   ));
 }
