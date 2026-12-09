@@ -2,8 +2,9 @@ import { Prisma } from '@prisma/client';
 import type { BankAccountStatus, KycRejectReason, KycSubmissionKind } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import { KYC_BANKS, normalizeCnic, normalizeIban } from '../config/kyc.js';
-import { cnicFingerprint, encryptKyc } from '../security/kyc-crypto.js';
+import { cnicFingerprint, decryptKyc, encryptKyc } from '../security/kyc-crypto.js';
 import { isAuthenticatedAsset, isOwnKycPublicId } from './kyc-storage.service.js';
+import { dispatchEmail, sendBankChangeRequestedEmail } from './email.service.js';
 
 /**
  * The seller side of KYC (spec 6.5 and 6.12): what the seller sees of their own verification, and
@@ -334,5 +335,72 @@ export async function submitKyc(userId: string, input: SubmitKycInput): Promise<
   }
 
   if (decision.kind !== 'ok') return { kind: decision.kind };
+  return { kind: 'ok', status: await getKycStatus(userId) };
+}
+
+export interface BankChangeInput {
+  bankName: string;
+  bankNameOther?: string;
+  accountTitle: string;
+  iban: string;
+}
+
+export type BankChangeResult = { kind: 'ok'; status: KycStatusDto } | { kind: 'not-approved' | 'change-pending' | 'same-iban' };
+
+/** The words the seller is shown, in-app and by email, when a change is asked for. */
+export const BANK_CHANGE_SECURITY_NOTICE = "If this wasn't you, contact support.";
+
+/**
+ * A new payout account for a verified seller (POST /seller/bank-account, spec 6.5). It waits as a
+ * PENDING bank row for an admin; payouts keep using the APPROVED one until then. Allowed only with
+ * an APPROVED verification and no PENDING bank row (a change, or documents, already waiting).
+ * The seller is warned by email and in-app, because a changed payout account is what an account
+ * takeover goes for.
+ */
+export async function requestBankChange(userId: string, input: BankChangeInput): Promise<BankChangeResult> {
+  const iban = normalizeIban(input.iban);
+  let outcome: { kind: 'ok'; email: string; name: string } | { kind: 'not-approved' | 'change-pending' | 'same-iban' };
+  try {
+    outcome = await prisma.$transaction(async (tx) => {
+      const [user] = await tx.$queryRaw<Array<{ email: string; name: string }>>`
+        SELECT email, name FROM "User" WHERE id = ${userId} FOR UPDATE
+      `;
+      if (!user || !(await hasApprovedKyc(userId, tx))) return { kind: 'not-approved' as const };
+      if ((await tx.sellerBankAccount.count({ where: { userId, status: 'PENDING' } })) > 0) {
+        return { kind: 'change-pending' as const };
+      }
+      const current = await tx.sellerBankAccount.findFirst({ where: { userId, status: 'APPROVED' }, select: { ibanEncrypted: true } });
+      if (current?.ibanEncrypted && decryptKyc(current.ibanEncrypted) === iban) return { kind: 'same-iban' as const };
+
+      const row = await tx.sellerBankAccount.create({
+        data: {
+          userId,
+          bankName: input.bankName,
+          bankNameOther: input.bankName === 'OTHER' ? (input.bankNameOther ?? null) : null,
+          accountTitle: input.accountTitle,
+          ibanEncrypted: encryptKyc(iban),
+          ibanLast4: iban.slice(-4),
+        },
+        select: { id: true },
+      });
+      await tx.auditLog.create({
+        data: { actorUserId: userId, action: 'SELLER_BANK_CHANGE_REQUESTED', entityType: 'SellerBankAccount', entityId: row.id },
+      });
+      await tx.notification.create({
+        data: {
+          userId,
+          type: 'SELLER_BANK_CHANGE_REQUESTED',
+          title: 'Payout account change requested',
+          message: `A change to your payout bank account (ending ${iban.slice(-4)}) was requested. ${BANK_CHANGE_SECURITY_NOTICE}`,
+        },
+      });
+      return { kind: 'ok' as const, email: user.email, name: user.name };
+    });
+  } catch {
+    throw new KycOperationError('requestBankChange');
+  }
+
+  if (outcome.kind !== 'ok') return { kind: outcome.kind };
+  dispatchEmail(sendBankChangeRequestedEmail({ email: outcome.email, name: outcome.name }, iban.slice(-4)), `bank-change-requested (${userId})`);
   return { kind: 'ok', status: await getKycStatus(userId) };
 }

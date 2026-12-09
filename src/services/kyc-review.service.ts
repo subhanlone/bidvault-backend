@@ -1,11 +1,17 @@
-import type { KycRejectReason, KycStatus, KycSubmissionKind, Prisma } from '@prisma/client';
+import type { BankAccountStatus, KycRejectReason, KycStatus, KycSubmissionKind, Prisma } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import { decryptKyc } from '../security/kyc-crypto.js';
 import { escapeLike } from '../utils/escape-like.js';
 import { decodeCursor, slicePage } from '../utils/pagination.js';
 import { deleteKycImages, privateImageUrl } from './kyc-storage.service.js';
 import { KycOperationError, latestPauseReason } from './seller-kyc.service.js';
-import { dispatchEmail, sendKycApprovedEmail, sendKycRejectedEmail } from './email.service.js';
+import {
+  dispatchEmail,
+  sendBankChangeApprovedEmail,
+  sendBankChangeRejectedEmail,
+  sendKycApprovedEmail,
+  sendKycRejectedEmail,
+} from './email.service.js';
 
 /**
  * The admin side of KYC (spec 6.7): the queue, the detail (the only place the numbers are
@@ -344,4 +350,256 @@ export function removePhotos(verificationId: string, publicIds: string[]): void 
   void deleteKycImages(publicIds).catch((error: unknown) => {
     console.error(`[kyc] photo delete failed for verification ${verificationId} (${error instanceof Error ? error.name : 'unknown'}); the orphan sweep will retry`);
   });
+}
+
+// ---- bank account changes (spec 6.5, 6.7) -------------------------------------------------------
+//
+// A "bank change" is a bank row no verification points at: one a verified seller sent on its own
+// through POST /seller/bank-account. The bank row sent WITH identity documents is decided with
+// those documents, through the verification, and is not found here.
+
+const BANK_CHANGE: Prisma.SellerBankAccountWhereInput = { verifications: { none: {} } };
+
+function shownBankName(row: { bankName: string; bankNameOther: string | null }): string {
+  return row.bankName === 'OTHER' && row.bankNameOther ? row.bankNameOther : row.bankName;
+}
+
+export interface BankChangeQueueItem {
+  id: string;
+  userId: string;
+  name: string;
+  email: string;
+  submittedAt: string;
+  bankName: string;
+  accountTitle: string;
+  ibanLast4: string;
+}
+
+/** The bank changes in one status, oldest first; searches the seller's name and email. */
+export async function listBankChanges(q: {
+  status: BankAccountStatus;
+  search?: string;
+  cursor?: string;
+  limit: number;
+}): Promise<{ items: BankChangeQueueItem[]; nextCursor: string | null }> {
+  const filters: Prisma.SellerBankAccountWhereInput = { ...BANK_CHANGE, status: q.status };
+  if (q.search) {
+    const term = escapeLike(q.search);
+    filters.user = {
+      OR: [{ name: { contains: term, mode: 'insensitive' } }, { email: { contains: term, mode: 'insensitive' } }],
+    };
+  }
+  const cursor = decodeCursor(q.cursor);
+  const where: Prisma.SellerBankAccountWhereInput = cursor
+    ? {
+        AND: [
+          filters,
+          {
+            OR: [
+              { submittedAt: { gt: new Date(cursor.sortValue) } },
+              { submittedAt: new Date(cursor.sortValue), id: { gt: cursor.id } },
+            ],
+          },
+        ],
+      }
+    : filters;
+  const rows = await prisma.sellerBankAccount.findMany({
+    where,
+    orderBy: [{ submittedAt: 'asc' }, { id: 'asc' }],
+    take: q.limit + 1,
+    select: {
+      id: true,
+      userId: true,
+      submittedAt: true,
+      bankName: true,
+      bankNameOther: true,
+      accountTitle: true,
+      ibanLast4: true,
+      user: { select: { name: true, email: true } },
+    },
+  });
+  const { pageRows, nextCursor } = slicePage(rows, q.limit, (r) => r.submittedAt, (r) => r.id);
+  return {
+    items: pageRows.map((r) => ({
+      id: r.id,
+      userId: r.userId,
+      name: r.user.name,
+      email: r.user.email,
+      submittedAt: r.submittedAt.toISOString(),
+      bankName: shownBankName(r),
+      accountTitle: r.accountTitle,
+      ibanLast4: r.ibanLast4,
+    })),
+    nextCursor,
+  };
+}
+
+interface BankAccountView {
+  bankName: string;
+  accountTitle: string;
+  /** Null once the row was rejected or purged. */
+  iban: string | null;
+}
+
+export interface BankChangeDetail {
+  id: string;
+  status: BankAccountStatus;
+  submittedAt: string;
+  rejectReason: KycRejectReason | null;
+  rejectNote: string | null;
+  /** The name on the BidVault account, to compare with both account titles. */
+  accountName: string;
+  requested: BankAccountView;
+  /** The account payouts go to now; null if there is none (the account ended). */
+  current: BankAccountView | null;
+}
+
+/**
+ * One bank change in full: the new account and the current one, both decrypted. Writes
+ * SELLER_BANK_VIEWED (who and which, never what was shown).
+ */
+export async function getBankChangeDetail(id: string, adminId: string): Promise<BankChangeDetail | null> {
+  const row = await prisma.sellerBankAccount.findFirst({
+    where: { id, ...BANK_CHANGE },
+    include: { user: { select: { name: true } } },
+  });
+  if (!row) return null;
+  const current = await prisma.sellerBankAccount.findFirst({
+    where: { userId: row.userId, status: 'APPROVED', id: { not: row.id } },
+  });
+
+  await prisma.auditLog.create({
+    data: { actorUserId: adminId, action: 'SELLER_BANK_VIEWED', entityType: 'SellerBankAccount', entityId: row.id },
+  });
+
+  const view = (r: { bankName: string; bankNameOther: string | null; accountTitle: string; ibanEncrypted: string | null }): BankAccountView => ({
+    bankName: shownBankName(r),
+    accountTitle: r.accountTitle,
+    iban: decrypt(r.ibanEncrypted),
+  });
+  return {
+    id: row.id,
+    status: row.status,
+    submittedAt: row.submittedAt.toISOString(),
+    rejectReason: row.rejectReason,
+    rejectNote: row.rejectNote,
+    accountName: row.user.name,
+    requested: view(row),
+    current: current ? view(current) : null,
+  };
+}
+
+interface LockedBankRow {
+  id: string;
+  userId: string;
+  status: BankAccountStatus;
+  ibanLast4: string;
+}
+
+/**
+ * Locks the user row, then this bank row and the account's APPROVED one (the Global Constraints'
+ * order), and returns this row only while it is still a PENDING change of this user.
+ */
+async function lockPendingChange(tx: Prisma.TransactionClient, id: string, userId: string): Promise<LockedBankRow | null> {
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+  const rows = await tx.$queryRaw<LockedBankRow[]>`
+    SELECT id, "userId", status, "ibanLast4" FROM "SellerBankAccount"
+    WHERE id = ${id} OR ("userId" = ${userId} AND status = 'APPROVED')
+    ORDER BY id
+    FOR UPDATE
+  `;
+  const row = rows.find((r) => r.id === id);
+  if (!row || row.userId !== userId || row.status !== 'PENDING') return null;
+  return row;
+}
+
+async function bankChangeOwner(id: string): Promise<{ userId: string; email: string; name: string } | null> {
+  const row = await prisma.sellerBankAccount.findFirst({
+    where: { id, ...BANK_CHANGE },
+    select: { userId: true, user: { select: { email: true, name: true } } },
+  });
+  return row ? { userId: row.userId, email: row.user.email, name: row.user.name } : null;
+}
+
+const CHANGE_ALREADY_DECIDED = 'This bank account change has already been decided.';
+
+/**
+ * Approves a PENDING bank change: the account's APPROVED row becomes REPLACED first (the partial
+ * unique index is checked per statement), then this row becomes APPROVED. Payouts use it from now.
+ */
+export async function approveBankChange(id: string, adminId: string): Promise<KycDecisionResult> {
+  const owner = await bankChangeOwner(id);
+  if (!owner) return { kind: 'not-found' };
+
+  const now = new Date();
+  let ibanLast4 = '';
+  const outcome = await prisma.$transaction(async (tx): Promise<KycDecisionResult> => {
+    const row = await lockPendingChange(tx, id, owner.userId);
+    if (!row) return { kind: 'conflict', message: CHANGE_ALREADY_DECIDED };
+    ibanLast4 = row.ibanLast4;
+
+    await tx.sellerBankAccount.updateMany({
+      where: { userId: row.userId, id: { not: row.id }, status: 'APPROVED' },
+      data: { status: 'REPLACED' },
+    });
+    await tx.sellerBankAccount.update({
+      where: { id: row.id },
+      data: { status: 'APPROVED', reviewedAt: now, reviewedById: adminId },
+    });
+    await tx.auditLog.create({
+      data: { actorUserId: adminId, action: 'SELLER_BANK_CHANGE_APPROVED', entityType: 'SellerBankAccount', entityId: row.id },
+    });
+    await tx.notification.create({
+      data: {
+        userId: row.userId,
+        type: 'SELLER_BANK_CHANGE_APPROVED',
+        title: 'New payout account approved',
+        message: `Payouts now go to your bank account ending ${row.ibanLast4}.`,
+      },
+    });
+    return { kind: 'ok' };
+  });
+
+  if (outcome.kind === 'ok') dispatchEmail(sendBankChangeApprovedEmail(owner, ibanLast4), `bank-change-approved (${id})`);
+  return outcome;
+}
+
+/** Rejects a PENDING bank change with a bank reason; the IBAN is cleared, the last four stay. */
+export async function rejectBankChange(
+  id: string,
+  adminId: string,
+  reason: KycRejectReason,
+  note?: string,
+): Promise<KycDecisionResult> {
+  const owner = await bankChangeOwner(id);
+  if (!owner) return { kind: 'not-found' };
+
+  const now = new Date();
+  const rejectNote = note ?? null;
+  const outcome = await prisma.$transaction(async (tx): Promise<KycDecisionResult> => {
+    const row = await lockPendingChange(tx, id, owner.userId);
+    if (!row) return { kind: 'conflict', message: CHANGE_ALREADY_DECIDED };
+
+    await tx.sellerBankAccount.update({
+      where: { id: row.id },
+      data: { status: 'REJECTED', rejectReason: reason, rejectNote, reviewedAt: now, reviewedById: adminId, ibanEncrypted: null },
+    });
+    await tx.auditLog.create({
+      data: { actorUserId: adminId, action: 'SELLER_BANK_CHANGE_REJECTED', entityType: 'SellerBankAccount', entityId: row.id, metadata: { reason } },
+    });
+    await tx.notification.create({
+      data: {
+        userId: row.userId,
+        type: 'SELLER_BANK_CHANGE_REJECTED',
+        title: 'New payout account not accepted',
+        message: `${reasonWithNote(reason, rejectNote)} Payouts keep going to your current account.`,
+      },
+    });
+    return { kind: 'ok' };
+  });
+
+  if (outcome.kind === 'ok') {
+    dispatchEmail(sendBankChangeRejectedEmail(owner, KYC_REASON_TEXT[reason], rejectNote ?? undefined), `bank-change-rejected (${id})`);
+  }
+  return outcome;
 }

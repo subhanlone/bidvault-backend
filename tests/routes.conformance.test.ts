@@ -948,6 +948,55 @@ describe('seller KYC (behaviour is in tests/kyc-submit.test.ts)', () => {
       .send({ reason: 'IMAGE_UNCLEAR' });
     expect(res.status).toBe(409);
   });
+
+  // Bank account changes (behaviour is in tests/kyc-bank-change.test.ts). The seeded seller has an
+  // approved KYC, so it may ask for a change.
+  const NEW_PAYOUT_ACCOUNT = { bankName: 'Meezan Bank Limited', accountTitle: 'Test Seller', iban: 'PK48MEZN0002020101234567' };
+  async function pendingBankChange(): Promise<string> {
+    const res = await request(app).post(api('/seller/bank-account')).set(auth(w.seller.token)).send(NEW_PAYOUT_ACCOUNT);
+    expect(res.status).toBe(201);
+    return (await prisma.sellerBankAccount.findFirstOrThrow({ where: { userId: w.seller.id, status: 'PENDING' } })).id;
+  }
+
+  it('POST /seller/bank-account', async () => {
+    hit('post', '/seller/bank-account');
+    await pendingBankChange();
+  });
+
+  it('GET /admin/seller-bank-accounts', async () => {
+    hit('get', '/admin/seller-bank-accounts');
+    const id = await pendingBankChange();
+    const res = await request(app).get(api('/admin/seller-bank-accounts')).set(auth(w.admin.token));
+    expect(res.status).toBe(200);
+    expect(resData<Paginated<{ id: string }>>(res).items.map((i) => i.id)).toEqual([id]);
+  });
+
+  it('GET /admin/seller-bank-accounts/{id}', async () => {
+    hit('get', '/admin/seller-bank-accounts/{id}');
+    const id = await pendingBankChange();
+    const res = await request(app).get(api(`/admin/seller-bank-accounts/${id}`)).set(auth(w.admin.token));
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('PENDING');
+  });
+
+  it('POST /admin/seller-bank-accounts/{id}/approve', async () => {
+    hit('post', '/admin/seller-bank-accounts/{id}/approve');
+    const id = await pendingBankChange();
+    const res = await request(app).post(api(`/admin/seller-bank-accounts/${id}/approve`)).set(auth(w.admin.token)).send({});
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('APPROVED');
+  });
+
+  it('POST /admin/seller-bank-accounts/{id}/reject', async () => {
+    hit('post', '/admin/seller-bank-accounts/{id}/reject');
+    const id = await pendingBankChange();
+    const res = await request(app)
+      .post(api(`/admin/seller-bank-accounts/${id}/reject`))
+      .set(auth(w.admin.token))
+      .send({ reason: 'NAME_MISMATCH' });
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('REJECTED');
+  });
 });
 
 // ---- reviews ----------------------------------------------------------------------

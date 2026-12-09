@@ -907,6 +907,45 @@ export const KycDetailDto = z
 
 export const KycDecisionDto = z.object({ status: KycVerificationStatus }).meta({ id: 'KycDecision' });
 
+/** One bank account change in the admin's queue. Only the IBAN's last four digits. */
+export const BankChangeQueueItemDto = z
+  .object({
+    id: z.string(),
+    userId: z.string(),
+    name: z.string(),
+    email: z.string(),
+    submittedAt: z.string(),
+    bankName: z.string(),
+    accountTitle: z.string(),
+    ibanLast4: z.string(),
+  })
+  .meta({ id: 'BankChangeQueueItem' });
+
+export const PaginatedBankChangesDto = paginated('PaginatedBankChanges', BankChangeQueueItemDto);
+
+const BankAccountViewDto = z
+  .object({ bankName: z.string(), accountTitle: z.string(), iban: z.string().nullable() })
+  .meta({ id: 'BankAccountView' });
+
+/**
+ * One bank account change in full, for the admin deciding it: the requested account and the one
+ * payouts go to now, both decrypted. Opening it is audit-logged.
+ */
+export const BankChangeDetailDto = z
+  .object({
+    id: z.string(),
+    status: BankAccountStatus,
+    submittedAt: z.string(),
+    rejectReason: KycRejectReason.nullable(),
+    rejectNote: z.string().nullable(),
+    accountName: z.string(),
+    requested: BankAccountViewDto,
+    current: BankAccountViewDto.nullable(),
+  })
+  .meta({ id: 'BankChangeDetail' });
+
+export const BankDecisionDto = z.object({ status: BankAccountStatus }).meta({ id: 'BankDecision' });
+
 export const ApprovalDto = z
   .object({
     listingId: z.string(),

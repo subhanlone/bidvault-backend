@@ -849,6 +849,91 @@ const documentInput = {
         },
       },
     },
+    '/admin/seller-bank-accounts': {
+      get: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          "Payout account changes (spec 6.7), oldest first. PENDING when status is omitted; q searches the seller's " +
+          'name and email. Only changes a verified seller sent on their own: the account sent with identity ' +
+          'documents is decided with those documents',
+        requestParams: { query: R.bankQueueQuerySchema },
+        responses: {
+          200: okBody(S.PaginatedBankChangesDto, 'A page of bank account changes'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+        },
+      },
+    },
+    '/admin/seller-bank-accounts/{id}': {
+      get: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'One bank account change in full: the requested account and the current one, IBANs decrypted. ' +
+          'Every opening is audit-logged (SELLER_BANK_VIEWED). Never cached',
+        requestParams: { path: z.object({ id: z.string() }) },
+        responses: {
+          200: okBody(S.BankChangeDetailDto, 'The bank account change'),
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+        },
+      },
+    },
+    '/admin/seller-bank-accounts/{id}/approve': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Approve a PENDING change: the current account is replaced and payouts use the new one',
+        requestParams: { path: z.object({ id: z.string() }) },
+        responses: {
+          200: okBody(S.BankDecisionDto, 'Approved'),
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('The change was already decided'),
+        },
+      },
+    },
+    '/admin/seller-bank-accounts/{id}/reject': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Reject a PENDING change with a bank reason (NAME_MISMATCH, IBAN_INVALID, or OTHER with a note). ' +
+          'The IBAN is cleared; the current account stays',
+        requestParams: { path: z.object({ id: z.string() }) },
+        requestBody: jsonRequest(R.bankDecisionSchema),
+        responses: {
+          200: okBody(S.BankDecisionDto, 'Rejected'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('The change was already decided'),
+        },
+      },
+    },
+    '/seller/bank-account': {
+      post: {
+        tags: ['Seller'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Ask to change the payout bank account (spec 6.5). Needs an approved identity verification and ' +
+          'no account already waiting. The new account waits for an admin; payouts keep using the current ' +
+          'one. The seller is emailed and notified in-app. The current IBAN again is a field error on iban',
+        requestBody: jsonRequest(R.bankChangeSchema),
+        responses: {
+          201: okBody(S.KycStatusDto, 'The KYC status of the seller, with the account waiting as pendingBank'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+          409: errBody('not-approved (no approved verification) or bank-change-pending (one is already waiting)'),
+        },
+      },
+    },
     '/seller/kyc/upload-signature': {
       post: {
         tags: ['Seller'],

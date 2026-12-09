@@ -2046,6 +2046,479 @@
         }
       }
     },
+    "/admin/seller-bank-accounts": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Payout account changes (spec 6.7), oldest first. PENDING when status is omitted; q searches the seller's name and email. Only changes a verified seller sent on their own: the account sent with identity documents is decided with those documents",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 100
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "APPROVED",
+                "REJECTED",
+                "REPLACED",
+                "ENDED"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of bank account changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PaginatedBankChanges"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but the wrong role for this route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/seller-bank-accounts/{id}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "One bank account change in full: the requested account and the current one, IBANs decrypted. Every opening is audit-logged (SELLER_BANK_VIEWED). Never cached",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bank account change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BankChangeDetail"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but the wrong role for this route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/seller-bank-accounts/{id}/approve": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Approve a PENDING change: the current account is replaced and payouts use the new one",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BankDecision"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but the wrong role for this route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change was already decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/seller-bank-accounts/{id}/reject": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Reject a PENDING change with a bank reason (NAME_MISMATCH, IBAN_INVALID, or OTHER with a note). The IBAN is cleared; the current account stays",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankDecisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BankDecision"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but the wrong role for this route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change was already decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/seller/bank-account": {
+      "post": {
+        "tags": [
+          "Seller"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Ask to change the payout bank account (spec 6.5). Needs an approved identity verification and no account already waiting. The new account waits for an admin; payouts keep using the current one. The seller is emailed and notified in-app. The current IBAN again is a field error on iban",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankChangeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The KYC status of the seller, with the account waiting as pendingBank",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/KycStatus"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but the wrong role for this route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "not-approved (no approved verification) or bank-change-pending (one is already waiting)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/seller/kyc/upload-signature": {
       "post": {
         "tags": [
@@ -8703,6 +9176,53 @@
           "reason"
         ]
       },
+      "BankDecisionRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "NAME_MISMATCH",
+              "IBAN_INVALID",
+              "OTHER"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "BankChangeRequest": {
+        "type": "object",
+        "properties": {
+          "bankName": {
+            "type": "string"
+          },
+          "bankNameOther": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100
+          },
+          "accountTitle": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100
+          },
+          "iban": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bankName",
+          "accountTitle",
+          "iban"
+        ]
+      },
       "SubmitKycRequest": {
         "type": "object",
         "properties": {
@@ -10889,55 +11409,167 @@
         ],
         "additionalProperties": false
       },
-      "KycUploadSignature": {
+      "PaginatedBankChanges": {
         "type": "object",
         "properties": {
-          "signature": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BankChangeQueueItem"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "additionalProperties": false
+      },
+      "BankChangeQueueItem": {
+        "type": "object",
+        "properties": {
+          "id": {
             "type": "string"
           },
-          "timestamp": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          },
-          "apiKey": {
+          "userId": {
             "type": "string"
           },
-          "cloudName": {
+          "name": {
             "type": "string"
           },
-          "folder": {
+          "email": {
             "type": "string"
           },
-          "publicId": {
+          "submittedAt": {
             "type": "string"
           },
-          "format": {
-            "type": "string",
-            "const": "jpg"
-          },
-          "type": {
-            "type": "string",
-            "const": "authenticated"
-          },
-          "allowedFormats": {
+          "bankName": {
             "type": "string"
           },
-          "headers": {
+          "accountTitle": {
+            "type": "string"
+          },
+          "ibanLast4": {
             "type": "string"
           }
         },
         "required": [
-          "signature",
-          "timestamp",
-          "apiKey",
-          "cloudName",
-          "folder",
-          "publicId",
-          "format",
-          "type",
-          "allowedFormats",
-          "headers"
+          "id",
+          "userId",
+          "name",
+          "email",
+          "submittedAt",
+          "bankName",
+          "accountTitle",
+          "ibanLast4"
+        ],
+        "additionalProperties": false
+      },
+      "BankChangeDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BankAccountStatus"
+          },
+          "submittedAt": {
+            "type": "string"
+          },
+          "rejectReason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KycRejectReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rejectNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accountName": {
+            "type": "string"
+          },
+          "requested": {
+            "$ref": "#/components/schemas/BankAccountView"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BankAccountView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "submittedAt",
+          "rejectReason",
+          "rejectNote",
+          "accountName",
+          "requested",
+          "current"
+        ],
+        "additionalProperties": false
+      },
+      "BankAccountStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "APPROVED",
+          "REJECTED",
+          "REPLACED",
+          "ENDED"
+        ]
+      },
+      "BankAccountView": {
+        "type": "object",
+        "properties": {
+          "bankName": {
+            "type": "string"
+          },
+          "accountTitle": {
+            "type": "string"
+          },
+          "iban": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "bankName",
+          "accountTitle",
+          "iban"
+        ],
+        "additionalProperties": false
+      },
+      "BankDecision": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/BankAccountStatus"
+          }
+        },
+        "required": [
+          "status"
         ],
         "additionalProperties": false
       },
@@ -11093,15 +11725,57 @@
         ],
         "additionalProperties": false
       },
-      "BankAccountStatus": {
-        "type": "string",
-        "enum": [
-          "PENDING",
-          "APPROVED",
-          "REJECTED",
-          "REPLACED",
-          "ENDED"
-        ]
+      "KycUploadSignature": {
+        "type": "object",
+        "properties": {
+          "signature": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "apiKey": {
+            "type": "string"
+          },
+          "cloudName": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "publicId": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "const": "jpg"
+          },
+          "type": {
+            "type": "string",
+            "const": "authenticated"
+          },
+          "allowedFormats": {
+            "type": "string"
+          },
+          "headers": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "signature",
+          "timestamp",
+          "apiKey",
+          "cloudName",
+          "folder",
+          "publicId",
+          "format",
+          "type",
+          "allowedFormats",
+          "headers"
+        ],
+        "additionalProperties": false
       },
       "PaginatedBidsWithAuction": {
         "type": "object",
