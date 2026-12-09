@@ -35,6 +35,9 @@ beforeEach(async () => {
   w = await seedWorld();
   a = w.seller.id;
   b = w.otherSeller.id;
+  // seedWorld gives both sellers an approved KYC; these tests write every row themselves.
+  await prisma.sellerVerification.deleteMany({ where: { userId: { in: [a, b] } } });
+  await prisma.sellerBankAccount.deleteMany({ where: { userId: { in: [a, b] } } });
 });
 
 afterEach(() => {

@@ -29,6 +29,7 @@ const { takeViolations } = await import('../src/middleware/response-contract.js'
 const { signAccessToken } = await import('../src/utils/jwt.js');
 const { invalidateUserStatusCache } = await import('../src/services/user-status.service.js');
 const { SELLER_TERMS_VERSION } = await import('../src/config/seller.js');
+const { givenApprovedKyc } = await import('./helpers/kyc.js');
 const { anonymizeUser } = await import('../src/services/account.service.js');
 const { seedWorld, PASSWORD } = await import('./helpers/world.js');
 
@@ -121,6 +122,8 @@ describe('POST /seller/enroll', () => {
     await enroll(me.token).expect(200);
 
     await request(app).get(api('/listings/limits')).set(bearer(me.token)).expect(200);
+    // Listing also needs an approved identity verification (seller KYC, tests/kyc-listing-gate.test.ts).
+    await givenApprovedKyc(me.id);
     const created = await request(app).post(api('/listings')).set(bearer(me.token)).send(listingBody());
     expect(created.status).toBe(201);
   });

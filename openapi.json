@@ -3063,7 +3063,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but the wrong role for this route",
+            "description": "The wrong role, or no approved identity verification yet (code kyc-required; POST /seller/kyc)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3161,7 +3161,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but the wrong role for this route",
+            "description": "The wrong role, or no approved identity verification yet (code kyc-required; POST /seller/kyc)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3352,7 +3352,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but the wrong role for this route",
+            "description": "The wrong role, or no approved identity verification yet (code kyc-required; POST /seller/kyc)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4520,7 +4520,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but the wrong role for this route",
+            "description": "The wrong role, or no approved identity verification yet (code kyc-required; POST /seller/kyc)",
             "content": {
               "application/json": {
                 "schema": {

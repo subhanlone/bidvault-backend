@@ -73,6 +73,13 @@ const unprocessable = (description: string) => ({
 const unauthorized = errBody('Missing, invalid or expired access token');
 const forbidden = errBody('Authenticated but the wrong role for this route');
 const notFound = errBody('Not found');
+/**
+ * Seller KYC (spec 6.6): the routes that put an item up for auction also need an approved identity
+ * verification. Same 403 as the role refusal, told apart by `code`.
+ */
+const kycForbidden = errBody(
+  'The wrong role, or no approved identity verification yet (code kyc-required; POST /seller/kyc)',
+);
 
 /**
  * Declared only on the routes carrying their own limit, not on all forty-odd operations.
@@ -1023,7 +1030,7 @@ const documentInput = {
           201: okBody(S.ListingDto, 'Listing submitted for review'),
           400: badRequest,
           401: unauthorized,
-          403: forbidden,
+          403: kycForbidden,
           422: unprocessable(
             'A business rule was violated: price floor, increment ceiling, image ownership, ' +
             'category attributes, or the monthly selling limit (code SELLER_LIMIT_REACHED)',
@@ -1042,7 +1049,7 @@ const documentInput = {
           200: okBody(S.ListingDto, 'Resubmitted for review'),
           400: badRequest,
           401: unauthorized,
-          403: forbidden,
+          403: kycForbidden,
           404: notFound,
           409: errBody('Only a rejected listing can be edited and resubmitted'),
           422: unprocessable(
@@ -1078,7 +1085,7 @@ const documentInput = {
         responses: {
           200: okBody(S.UploadSignatureDto, 'Upload params'),
           401: unauthorized,
-          403: forbidden,
+          403: kycForbidden,
           429: tooManyRequests,
         },
       },
@@ -1260,7 +1267,7 @@ const documentInput = {
         responses: {
           200: okBody(z.object({ listingId: z.string(), auctionId: z.string() }), 'Relisted'),
           401: unauthorized,
-          403: forbidden,
+          403: kycForbidden,
           404: notFound,
           409: errBody('The transaction is not VOIDED'),
         },

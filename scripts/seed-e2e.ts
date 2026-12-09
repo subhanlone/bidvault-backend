@@ -11,7 +11,11 @@
  *     cancelled auctions, and the six "Browse Spec" auctions the browse specs search for;
  *   - the three accounts the buyer, seller and admin projects sign in as, from frontend/.env.test
  *     (TEST_BUYER_EMAIL / _PASSWORD, TEST_SELLER_..., TEST_ADMIN_...). A pair that is not set is
- *     skipped with a note; no password is ever invented or printed.
+ *     skipped with a note; no password is ever invented or printed. The seller has an approved
+ *     identity verification (seller KYC), as the seeded test-world sellers do;
+ *   - for the seller KYC specs, two more optional accounts: TEST_PAUSED_SELLER_... (selling paused
+ *     by an admin, with an approved verification and the pause reason) and
+ *     TEST_KYC_PENDING_SELLER_... (an enrolled seller whose first documents wait for review).
  *
  * Every spec that needs more makes its own data through the API (a throwaway account, a listing).
  */
@@ -19,6 +23,7 @@ import { prisma } from '../src/db/prisma.js';
 import { hashPassword } from '../src/utils/password.js';
 import { enrolledSellerFields } from './seed-seller.js';
 import { seedWorld } from '../tests/helpers/world.js';
+import { givenApprovedKyc, givenPendingKyc } from '../tests/helpers/kyc.js';
 
 const url = process.env.DATABASE_URL ?? '';
 const databaseName = new URL(url.replace(/^postgres(ql)?:/, 'http:')).pathname.replace(/^\//, '');
@@ -126,12 +131,22 @@ for (const [code, title, category, condition, price, bids, hours] of browse) {
 
 // ---- the signed-in projects (buyer, seller, admin) ------------------------------------------
 
+const enrolledLahore = enrolledSellerFields('Lahore', 'Punjab');
 const roles = [
-  { key: 'BUYER', name: 'E2E Buyer', data: { role: 'BUYER' as const } },
+  { key: 'BUYER', name: 'E2E Buyer', data: { role: 'BUYER' as const }, kyc: 'none' as const },
   // The legacy SELLER role makes the account open on the seller side, where seller.setup.ts expects it.
-  { key: 'SELLER', name: 'E2E Seller', data: { role: 'SELLER' as const, ...enrolledSellerFields('Lahore', 'Punjab') } },
-  { key: 'ADMIN', name: 'E2E Admin', data: { role: 'ADMIN' as const } },
+  { key: 'SELLER', name: 'E2E Seller', data: { role: 'SELLER' as const, ...enrolledLahore }, kyc: 'approved' as const },
+  { key: 'ADMIN', name: 'E2E Admin', data: { role: 'ADMIN' as const }, kyc: 'none' as const },
+  // Seller KYC: paused by an admin (B5 keeps isSeller false while paused), so the seller page offers
+  // the appeal next to the reason below.
+  {
+    key: 'PAUSED_SELLER', name: 'E2E Paused Seller',
+    data: { role: 'BUYER' as const, ...enrolledLahore, isSeller: false, sellerRevokedAt: new Date() },
+    kyc: 'paused' as const,
+  },
+  { key: 'KYC_PENDING_SELLER', name: 'E2E Pending Seller', data: { role: 'BUYER' as const, ...enrolledLahore }, kyc: 'pending' as const },
 ];
+const PAUSE_REASON = 'Buyers reported items that were not as described.';
 const made: string[] = [];
 const skipped: string[] = [];
 for (const r of roles) {
@@ -141,9 +156,17 @@ for (const r of roles) {
     skipped.push(`TEST_${r.key}_EMAIL / TEST_${r.key}_PASSWORD not set`);
     continue;
   }
-  await prisma.user.create({
+  const user = await prisma.user.create({
     data: { email, name: r.name, passwordHash: await hashPassword(password), isEmailVerified: true, ...r.data },
   });
+  if (r.kyc === 'approved' || r.kyc === 'paused') await givenApprovedKyc(user.id);
+  if (r.kyc === 'pending') await givenPendingKyc(user.id);
+  if (r.kyc === 'paused') {
+    // Where B5 keeps the reason (seller-admin.service.ts revokeSeller); GET /seller/kyc reads it.
+    await prisma.auditLog.create({
+      data: { actorUserId: w.admin.id, action: 'SELLER_REVOKED', entityType: 'User', entityId: user.id, metadata: { reason: PAUSE_REASON } },
+    });
+  }
   made.push(`${r.key.toLowerCase()} ${email}`);
 }
 

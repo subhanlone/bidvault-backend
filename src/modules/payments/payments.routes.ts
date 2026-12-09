@@ -5,6 +5,7 @@ import { prisma } from '../../db/prisma.js';
 import { asyncHandler } from '../../utils/async-handler.js';
 import { fail, ok } from '../../utils/response.js';
 import { requireAuth } from '../../middleware/auth.js';
+import { requireApprovedKyc } from '../../middleware/kyc-gate.js';
 import { validateBody } from '../../middleware/validate.js';
 import {
   payTransactionSchema,
@@ -505,6 +506,9 @@ router.post(
 router.post(
   '/:transactionId/relist',
   requireAuth(['BUYER', 'SELLER']),
+  // Seller KYC, decision D2: a relist is a new live auction, so it needs an approved verification
+  // like POST /listings does.
+  requireApprovedKyc,
   asyncHandler(async (req, res) => {
     const result = await relistFromVoidedTransaction(req.params.transactionId, req.auth!.userId);
     if (result.kind !== 'ok') {

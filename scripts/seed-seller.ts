@@ -13,7 +13,6 @@ export function enrolledSellerFields(city: string, province: SellerProvince) {
     sellerSince: now,
     sellerTermsAcceptedAt: now,
     sellerTermsVersion: SELLER_TERMS_VERSION,
-    ageConfirmedAt: now,
     sellerCity: city,
     sellerProvince: province,
   };
