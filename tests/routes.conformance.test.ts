@@ -905,6 +905,49 @@ describe('seller KYC (behaviour is in tests/kyc-submit.test.ts)', () => {
     expect(res.status).toBe(422);
     expect(resError(res).code).toBe('bad-image');
   });
+
+  // The admin side (behaviour is in tests/kyc-admin-review.test.ts). A submission is written
+  // straight to the database, so nothing here calls Cloudinary: the detail only signs links
+  // locally, and the reject case is the already-decided 409, which deletes no photo.
+  async function pendingSubmission(): Promise<string> {
+    const { givenPendingKyc } = await import('./helpers/kyc.js');
+    await givenPendingKyc(w.buyer.id);
+    return (await prisma.sellerVerification.findFirstOrThrow({ where: { userId: w.buyer.id, status: 'PENDING' } })).id;
+  }
+
+  it('GET /admin/seller-verifications', async () => {
+    hit('get', '/admin/seller-verifications');
+    const id = await pendingSubmission();
+    const res = await request(app).get(api('/admin/seller-verifications')).set(auth(w.admin.token));
+    expect(res.status).toBe(200);
+    expect(resData<Paginated<{ id: string }>>(res).items.map((i) => i.id)).toEqual([id]);
+  });
+
+  it('GET /admin/seller-verifications/{id}', async () => {
+    hit('get', '/admin/seller-verifications/{id}');
+    const id = await pendingSubmission();
+    const res = await request(app).get(api(`/admin/seller-verifications/${id}`)).set(auth(w.admin.token));
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('PENDING');
+  });
+
+  it('POST /admin/seller-verifications/{id}/approve', async () => {
+    hit('post', '/admin/seller-verifications/{id}/approve');
+    const id = await pendingSubmission();
+    const res = await request(app).post(api(`/admin/seller-verifications/${id}/approve`)).set(auth(w.admin.token)).send({});
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('APPROVED');
+  });
+
+  it('POST /admin/seller-verifications/{id}/reject', async () => {
+    hit('post', '/admin/seller-verifications/{id}/reject');
+    const id = (await prisma.sellerVerification.findFirstOrThrow({ where: { userId: w.seller.id, status: 'APPROVED' } })).id;
+    const res = await request(app)
+      .post(api(`/admin/seller-verifications/${id}/reject`))
+      .set(auth(w.admin.token))
+      .send({ reason: 'IMAGE_UNCLEAR' });
+    expect(res.status).toBe(409);
+  });
 });
 
 // ---- reviews ----------------------------------------------------------------------

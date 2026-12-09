@@ -275,6 +275,13 @@ const OPERATIONS: Op[] = [
     allow: ['BUYER', 'SELLER'], body: () => ({}) },
   { method: 'get', contractPath: '/seller/kyc', url: () => '/seller/kyc', allow: ['BUYER', 'SELLER'] },
   { method: 'post', contractPath: '/seller/kyc', url: () => '/seller/kyc', allow: ['BUYER', 'SELLER'], body: () => ({}) },
+  { method: 'get', contractPath: '/admin/seller-verifications', url: () => '/admin/seller-verifications', allow: ['ADMIN'] },
+  { method: 'get', contractPath: '/admin/seller-verifications/{id}', url: () => '/admin/seller-verifications/placeholder-id',
+    allow: ['ADMIN'] },
+  { method: 'post', contractPath: '/admin/seller-verifications/{id}/approve',
+    url: () => '/admin/seller-verifications/placeholder-id/approve', allow: ['ADMIN'], body: () => ({}) },
+  { method: 'post', contractPath: '/admin/seller-verifications/{id}/reject',
+    url: () => '/admin/seller-verifications/placeholder-id/reject', allow: ['ADMIN'], body: () => ({ reason: 'IMAGE_UNCLEAR' }) },
 
   // ---- settings --------------------------------------------------------------------------
   { method: 'get', contractPath: '/settings', url: () => '/settings', allow: ['ADMIN'] },

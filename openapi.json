@@ -1660,6 +1660,392 @@
         }
       }
     },
+    "/admin/seller-verifications": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Seller KYC queue (spec 6.7), oldest first. PENDING when status is omitted; q searches the seller's name and email. Each item says whether it is a first submission, a re-verification or an appeal, which attempt it is, and whether selling is paused and why",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 100
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "APPROVED",
+                "REJECTED",
+                "REVERIFY_REQUIRED",
+                "SUPERSEDED",
+                "ENDED"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of submissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PaginatedKycQueue"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but the wrong role for this route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/seller-verifications/{id}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "One submission in full: the decrypted CNIC number and IBAN, five-minute links to both photos, the account's earlier submissions, and warnings when the CNIC was seen on another account. Every opening is audit-logged (SELLER_KYC_VIEWED). Never cached",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The submission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/KycDetail"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but the wrong role for this route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/seller-verifications/{id}/approve": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Approve a PENDING submission and the bank account sent with it. An earlier approved submission is superseded and an earlier approved bank account replaced",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/KycDecision"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but the wrong role for this route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The submission was already decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/seller-verifications/{id}/reject": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Reject a PENDING submission and its bank account, with a reason the seller is shown (OTHER needs a note). The numbers are cleared and the photos deleted; the seller may send new documents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KycDecisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/KycDecision"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but the wrong role for this route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The submission was already decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/seller/kyc/upload-signature": {
       "post": {
         "tags": [
@@ -8293,6 +8679,30 @@
           }
         }
       },
+      "KycDecisionRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "IMAGE_UNCLEAR",
+              "CNIC_NUMBER_MISMATCH",
+              "CNIC_EXPIRED",
+              "NAME_MISMATCH",
+              "IBAN_INVALID",
+              "OTHER"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
       "SubmitKycRequest": {
         "type": "object",
         "properties": {
@@ -10231,6 +10641,254 @@
         ],
         "additionalProperties": false
       },
+      "PaginatedKycQueue": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KycQueueItem"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "additionalProperties": false
+      },
+      "KycQueueItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/KycSubmissionKind"
+          },
+          "submittedAt": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "pauseReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "name",
+          "email",
+          "kind",
+          "submittedAt",
+          "attempt",
+          "paused",
+          "pauseReason"
+        ],
+        "additionalProperties": false
+      },
+      "KycSubmissionKind": {
+        "type": "string",
+        "enum": [
+          "FIRST",
+          "REVERIFY",
+          "APPEAL"
+        ]
+      },
+      "KycDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/KycSubmissionKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/KycVerificationStatus"
+          },
+          "cnicNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cnicFrontUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cnicBackUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bank": {
+            "type": "object",
+            "properties": {
+              "bankName": {
+                "type": "string"
+              },
+              "accountTitle": {
+                "type": "string"
+              },
+              "iban": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "bankName",
+              "accountTitle",
+              "iban"
+            ],
+            "additionalProperties": false
+          },
+          "accountName": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "pauseReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "earlier": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "$ref": "#/components/schemas/KycVerificationStatus"
+                },
+                "rejectReason": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/KycRejectReason"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "submittedAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status",
+                "rejectReason",
+                "submittedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "cnic-seen-on-ended",
+                    "cnic-seen-on-rejected"
+                  ]
+                },
+                "at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "cnicNumber",
+          "cnicFrontUrl",
+          "cnicBackUrl",
+          "bank",
+          "accountName",
+          "paused",
+          "pauseReason",
+          "earlier",
+          "warnings"
+        ],
+        "additionalProperties": false
+      },
+      "KycVerificationStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "APPROVED",
+          "REJECTED",
+          "REVERIFY_REQUIRED",
+          "SUPERSEDED",
+          "ENDED"
+        ]
+      },
+      "KycRejectReason": {
+        "type": "string",
+        "enum": [
+          "IMAGE_UNCLEAR",
+          "CNIC_NUMBER_MISMATCH",
+          "CNIC_EXPIRED",
+          "NAME_MISMATCH",
+          "IBAN_INVALID",
+          "OTHER"
+        ]
+      },
+      "KycDecision": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/KycVerificationStatus"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
       "KycUploadSignature": {
         "type": "object",
         "properties": {
@@ -10410,25 +11068,6 @@
           "banks"
         ],
         "additionalProperties": false
-      },
-      "KycSubmissionKind": {
-        "type": "string",
-        "enum": [
-          "FIRST",
-          "REVERIFY",
-          "APPEAL"
-        ]
-      },
-      "KycRejectReason": {
-        "type": "string",
-        "enum": [
-          "IMAGE_UNCLEAR",
-          "CNIC_NUMBER_MISMATCH",
-          "CNIC_EXPIRED",
-          "NAME_MISMATCH",
-          "IBAN_INVALID",
-          "OTHER"
-        ]
       },
       "SellerBankAccountSummary": {
         "type": "object",

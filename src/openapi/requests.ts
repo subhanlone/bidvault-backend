@@ -497,6 +497,27 @@ export const submitKycSchema = z
   })
   .meta({ id: 'SubmitKycRequest' });
 
+/** The KYC statuses an admin can list (spec 6.7 queue). */
+export const KYC_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'REVERIFY_REQUIRED', 'SUPERSEDED', 'ENDED'] as const;
+export const KYC_REJECT_REASONS = ['IMAGE_UNCLEAR', 'CNIC_NUMBER_MISMATCH', 'CNIC_EXPIRED', 'NAME_MISMATCH', 'IBAN_INVALID', 'OTHER'] as const;
+export const KYC_NOTE_MAX = 500;
+
+export const kycQueueQuerySchema = paginationQuerySchema.extend({
+  /** Which submissions to list; PENDING when omitted. */
+  status: z.enum(KYC_STATUSES).optional(),
+  /** Part of the seller's name or email. */
+  q: z.string().max(100).optional(),
+});
+
+/** An admin's reason for refusing documents. `OTHER` needs a note, which the seller is shown. */
+export const kycDecisionSchema = z
+  .object({
+    reason: z.enum(KYC_REJECT_REASONS),
+    note: z.string().trim().min(1).max(KYC_NOTE_MAX).optional(),
+  })
+  .refine((v) => v.reason !== 'OTHER' || v.note !== undefined, { path: ['note'], message: 'Say why in a note' })
+  .meta({ id: 'KycDecisionRequest' });
+
 // ---- listing reports (G5) ---------------------------------------------------------------
 
 export const REPORT_REASONS = ['PROHIBITED_ITEM', 'MISLEADING', 'COUNTERFEIT', 'OTHER'] as const;

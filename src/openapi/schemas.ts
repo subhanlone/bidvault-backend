@@ -862,6 +862,51 @@ export const KycStatusDto = z
   })
   .meta({ id: 'KycStatus' });
 
+export const KycVerificationStatus = z
+  .enum(['PENDING', 'APPROVED', 'REJECTED', 'REVERIFY_REQUIRED', 'SUPERSEDED', 'ENDED'])
+  .meta({ id: 'KycVerificationStatus' });
+
+/** One submission in the admin's queue. No document number: those are only in the detail. */
+export const KycQueueItemDto = z
+  .object({
+    id: z.string(),
+    userId: z.string(),
+    name: z.string(),
+    email: z.string(),
+    kind: KycSubmissionKind,
+    submittedAt: z.string(),
+    /** Which submission of this account it is: 1 for the first. */
+    attempt: z.number().int(),
+    paused: z.boolean(),
+    pauseReason: z.string().nullable(),
+  })
+  .meta({ id: 'KycQueueItem' });
+
+export const PaginatedKycQueueDto = paginated('PaginatedKycQueue', KycQueueItemDto);
+
+/**
+ * One submission in full, for the admin deciding it. The only place a CNIC number or IBAN is
+ * decrypted; the photo links expire after five minutes. Opening it is audit-logged.
+ */
+export const KycDetailDto = z
+  .object({
+    id: z.string(),
+    kind: KycSubmissionKind,
+    status: KycVerificationStatus,
+    cnicNumber: z.string().nullable(),
+    cnicFrontUrl: z.string().nullable(),
+    cnicBackUrl: z.string().nullable(),
+    bank: z.object({ bankName: z.string(), accountTitle: z.string(), iban: z.string().nullable() }),
+    accountName: z.string(),
+    paused: z.boolean(),
+    pauseReason: z.string().nullable(),
+    earlier: z.array(z.object({ status: KycVerificationStatus, rejectReason: KycRejectReason.nullable(), submittedAt: z.string() })),
+    warnings: z.array(z.object({ kind: z.enum(['cnic-seen-on-ended', 'cnic-seen-on-rejected']), at: z.string() })),
+  })
+  .meta({ id: 'KycDetail' });
+
+export const KycDecisionDto = z.object({ status: KycVerificationStatus }).meta({ id: 'KycDecision' });
+
 export const ApprovalDto = z
   .object({
     listingId: z.string(),

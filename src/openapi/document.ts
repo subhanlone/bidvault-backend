@@ -779,6 +779,76 @@ const documentInput = {
         },
       },
     },
+    '/admin/seller-verifications': {
+      get: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Seller KYC queue (spec 6.7), oldest first. PENDING when status is omitted; q searches the ' +
+          "seller's name and email. Each item says whether it is a first submission, a re-verification " +
+          'or an appeal, which attempt it is, and whether selling is paused and why',
+        requestParams: { query: R.kycQueueQuerySchema },
+        responses: {
+          200: okBody(S.PaginatedKycQueueDto, 'A page of submissions'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+        },
+      },
+    },
+    '/admin/seller-verifications/{id}': {
+      get: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'One submission in full: the decrypted CNIC number and IBAN, five-minute links to both photos, ' +
+          "the account's earlier submissions, and warnings when the CNIC was seen on another account. " +
+          'Every opening is audit-logged (SELLER_KYC_VIEWED). Never cached',
+        requestParams: { path: z.object({ id: z.string() }) },
+        responses: {
+          200: okBody(S.KycDetailDto, 'The submission'),
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+        },
+      },
+    },
+    '/admin/seller-verifications/{id}/approve': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Approve a PENDING submission and the bank account sent with it. An earlier approved submission ' +
+          'is superseded and an earlier approved bank account replaced',
+        requestParams: { path: z.object({ id: z.string() }) },
+        responses: {
+          200: okBody(S.KycDecisionDto, 'Approved'),
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('The submission was already decided'),
+        },
+      },
+    },
+    '/admin/seller-verifications/{id}/reject': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Reject a PENDING submission and its bank account, with a reason the seller is shown (OTHER needs ' +
+          'a note). The numbers are cleared and the photos deleted; the seller may send new documents',
+        requestParams: { path: z.object({ id: z.string() }) },
+        requestBody: jsonRequest(R.kycDecisionSchema),
+        responses: {
+          200: okBody(S.KycDecisionDto, 'Rejected'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('The submission was already decided'),
+        },
+      },
+    },
     '/seller/kyc/upload-signature': {
       post: {
         tags: ['Seller'],

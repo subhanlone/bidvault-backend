@@ -267,6 +267,35 @@ export async function sendSellingPausedEmail(
   ));
 }
 
+// ---- seller KYC (spec 6.9). No CNIC digits and no IBAN digits beyond the last four. ----------
+
+export async function sendKycApprovedEmail(to: { email: string; name: string }): Promise<void> {
+  await send(to.email, 'Your identity is verified on BidVault', base(
+    'Identity verified',
+    `
+    ${h1('Your identity is verified')}
+    ${p(`Hi ${to.name}, an administrator approved your CNIC and payout account. You can list items on BidVault now.`)}
+    `,
+  ));
+}
+
+export async function sendKycRejectedEmail(to: { email: string; name: string }, reasonText: string, note?: string): Promise<void> {
+  await send(to.email, 'Your BidVault verification documents were not accepted', base(
+    'Documents not accepted',
+    `
+    ${h1('Your documents were not accepted')}
+    ${p(`Hi ${to.name}, an administrator could not accept the identity documents you sent.`)}
+    ${divider()}
+    <table width="100%" cellpadding="0" cellspacing="0">
+      ${infoRow('Reason', reasonText)}
+      ${note ? infoRow('Note', note) : ''}
+    </table>
+    ${divider()}
+    ${p('You can take new photos and send them again from your seller page.')}
+    `,
+  ));
+}
+
 export async function sendSellingRestoredEmail(to: { email: string; name: string }): Promise<void> {
   await send(to.email, 'You can sell on BidVault again', base(
     'Selling restored',
