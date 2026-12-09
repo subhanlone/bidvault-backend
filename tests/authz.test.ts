@@ -29,6 +29,7 @@ const { createApp } = await import('../src/app.js');
 const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { seedWorld } = await import('./helpers/world.js');
+const { SELLER_TERMS_VERSION } = await import('../src/config/seller.js');
 
 type World = Awaited<ReturnType<typeof seedWorld>>;
 type Role = 'BUYER' | 'SELLER' | 'ADMIN';
@@ -265,8 +266,15 @@ const OPERATIONS: Op[] = [
   { method: 'post', contractPath: '/seller/enroll', url: () => '/seller/enroll',
     allow: ['BUYER', 'SELLER'],
     body: () => ({
-      acceptTerms: true, termsVersion: '2026-10', confirmAdult: true, city: 'Lahore', province: 'Punjab',
+      acceptTerms: true, termsVersion: SELLER_TERMS_VERSION, city: 'Lahore', province: 'Punjab',
     }) },
+
+  // ---- seller KYC (behaviour is in tests/kyc-submit.test.ts) ---------------------------------
+  // Open to any non-admin: a paused seller is no longer a seller and must still be able to appeal.
+  { method: 'post', contractPath: '/seller/kyc/upload-signature', url: () => '/seller/kyc/upload-signature',
+    allow: ['BUYER', 'SELLER'], body: () => ({}) },
+  { method: 'get', contractPath: '/seller/kyc', url: () => '/seller/kyc', allow: ['BUYER', 'SELLER'] },
+  { method: 'post', contractPath: '/seller/kyc', url: () => '/seller/kyc', allow: ['BUYER', 'SELLER'], body: () => ({}) },
 
   // ---- settings --------------------------------------------------------------------------
   { method: 'get', contractPath: '/settings', url: () => '/settings', allow: ['ADMIN'] },

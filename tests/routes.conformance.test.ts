@@ -22,6 +22,7 @@ const { createApp } = await import('../src/app.js');
 const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { seedWorld, PASSWORD } = await import('./helpers/world.js');
+const { SELLER_TERMS_VERSION } = await import('../src/config/seller.js');
 const { takeViolations, contractSize } = await import('../src/middleware/response-contract.js');
 type World = Awaited<ReturnType<typeof seedWorld>>;
 
@@ -870,10 +871,39 @@ describe('seller account', () => {
   it('POST /seller/enroll', async () => {
     hit('post', '/seller/enroll');
     const res = await request(app).post(api('/seller/enroll')).set(auth(w.buyer.token)).send({
-      acceptTerms: true, termsVersion: '2026-10', confirmAdult: true, city: 'Lahore', province: 'Punjab',
+      acceptTerms: true, termsVersion: SELLER_TERMS_VERSION, city: 'Lahore', province: 'Punjab',
     });
     expect(res.status).toBe(200);
     expect(resData<{ user: { isSeller: boolean } }>(res).user.isSeller).toBe(true);
+  });
+});
+
+describe('seller KYC (behaviour is in tests/kyc-submit.test.ts)', () => {
+  it('POST /seller/kyc/upload-signature', async () => {
+    hit('post', '/seller/kyc/upload-signature');
+    const res = await request(app).post(api('/seller/kyc/upload-signature')).set(auth(w.seller.token)).send({});
+    expect(res.status).toBe(200);
+    expect(resData<{ type: string }>(res).type).toBe('authenticated');
+  });
+
+  it('GET /seller/kyc', async () => {
+    hit('get', '/seller/kyc');
+    const res = await request(app).get(api('/seller/kyc')).set(auth(w.seller.token));
+    expect(res.status).toBe(200);
+    expect(resData<{ banks: string[] }>(res).banks.length).toBeGreaterThan(1);
+  });
+
+  it('POST /seller/kyc', async () => {
+    hit('post', '/seller/kyc');
+    // The same id for front and back is refused before any Cloudinary lookup, so this needs no
+    // network and still exercises a documented answer of the route.
+    const photo = `bidvault/kyc/test/kyc-${w.seller.id}-conformance`;
+    const res = await request(app).post(api('/seller/kyc')).set(auth(w.seller.token)).send({
+      cnicNumber: '35202-1234567-1', cnicFrontPublicId: photo, cnicBackPublicId: photo,
+      bankName: 'Meezan Bank Limited', accountTitle: 'Test Seller', iban: 'PK36SCBL0000001123456702',
+    });
+    expect(res.status).toBe(422);
+    expect(resError(res).code).toBe('bad-image');
   });
 });
 

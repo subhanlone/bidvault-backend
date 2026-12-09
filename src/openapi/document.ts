@@ -772,14 +772,68 @@ const documentInput = {
         },
       },
     },
+    '/seller/kyc/upload-signature': {
+      post: {
+        tags: ['Seller'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Signed parameters for ONE identity photo, uploaded straight to Cloudinary as an authenticated ' +
+          '(private) asset. Ask again for each photo: the public id is signed. For an enrolled seller, or a ' +
+          'paused one (to appeal). 20 an hour per account',
+        responses: {
+          200: okBody(S.KycUploadSignatureDto, 'Signed upload parameters'),
+          401: unauthorized,
+          403: errBody('An administrator account, or not a seller (code not-seller)'),
+          429: tooManyRequests,
+        },
+      },
+    },
+    '/seller/kyc': {
+      get: {
+        tags: ['Seller'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          "The signed-in account's own identity verification: its state, the payout account (last 4 IBAN " +
+          'digits only), whether selling is paused and why, and the bank list the form offers. Never the ' +
+          'CNIC number, the IBAN or the photos',
+        responses: {
+          200: okBody(S.KycStatusDto, 'Your verification'),
+          401: unauthorized,
+          403: forbidden,
+        },
+      },
+      post: {
+        tags: ['Seller'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Send identity documents: the CNIC number, both photos (public ids from signed KYC uploads) and ' +
+          'a payout account in your name. A first submission for an enrolled seller; a re-verification ' +
+          'when an admin asked for new documents (same CNIC); an appeal when selling is paused (same CNIC ' +
+          'as the approved one, if any). A bank change waiting for review is replaced. 5 a day per account',
+        requestBody: jsonRequest(R.submitKycSchema),
+        responses: {
+          201: okBody(S.KycStatusDto, 'Received; now waiting for an admin'),
+          400: badRequest,
+          401: unauthorized,
+          403: errBody('An administrator account, or not a seller (code not-seller)'),
+          409: errBody(
+            'Refused: documents already waiting (kyc-pending), identity already verified (kyc-approved), ' +
+              'the CNIC belongs to another account (cnic-in-use), or a different CNIC than before (cnic-changed)',
+          ),
+          422: unprocessable('A photo is not your own KYC upload, is used already, or front and back are the same (bad-image)'),
+          429: tooManyRequests,
+        },
+      },
+    },
     '/seller/enroll': {
       post: {
         tags: ['Seller'],
         security: [{ bearerAuth: [] }],
         summary:
-          'Become a seller. Instant, no approval step. Needs the terms accepted (at the version in ' +
-          'GET /settings/public), a confirmation of being 18 or older, and a city and province; phone ' +
-          'and bio are optional. Idempotent: an account that is already a seller gets its record back unchanged',
+          'Become a seller. Instant, no approval step; listing needs an approved identity verification ' +
+          '(POST /seller/kyc). Needs the terms accepted (at the version in GET /settings/public) and a city ' +
+          'and province; phone and bio are optional. Idempotent: an account that is already a seller gets ' +
+          'its record back unchanged',
         requestBody: jsonRequest(R.enrollSellerSchema),
         responses: {
           200: okBody(z.object({ user: S.UserDto }), 'The account, now a seller'),

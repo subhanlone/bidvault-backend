@@ -22,6 +22,7 @@ const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { takeViolations } = await import('../src/middleware/response-contract.js');
 const { seedWorld, PASSWORD } = await import('./helpers/world.js');
+const { SELLER_TERMS_VERSION } = await import('../src/config/seller.js');
 const { signAccessToken } = await import('../src/utils/jwt.js');
 const { anonymizeUser } = await import('../src/services/account.service.js');
 
@@ -238,7 +239,7 @@ describe('POST /seller/limit-request', () => {
 });
 
 describe('a paused seller cannot undo it themselves', () => {
-  const ENROL = { acceptTerms: true, termsVersion: '2026-10', confirmAdult: true, city: 'Lahore', province: 'Punjab' };
+  const ENROL = { acceptTerms: true, termsVersion: SELLER_TERMS_VERSION, city: 'Lahore', province: 'Punjab' };
 
   it('enrolling again is refused while selling is paused', async () => {
     await revoke(w.seller.id);

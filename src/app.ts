@@ -14,6 +14,7 @@ import reviewRoutes from './modules/reviews/reviews.routes.js';
 import settingsRoutes from './modules/settings/settings.routes.js';
 import sellerItemsRoutes from './modules/seller-items/seller-items.routes.js';
 import sellerRoutes from './modules/seller/seller.routes.js';
+import sellerKycRoutes from './modules/seller/kyc.routes.js';
 import sellersRoutes from './modules/sellers/sellers.routes.js';
 import { adminReportRoutes, reportRoutes } from './modules/reports/reports.routes.js';
 import aiRoutes from './modules/ai/ai.routes.js';
@@ -58,6 +59,8 @@ export const routeMounts: Array<[string, express.Router]> = [
   ['/api/v1/settings', settingsRoutes],
   ['/api/v1/seller/items', sellerItemsRoutes],
   ['/api/v1/seller', sellerRoutes],
+  // Seller KYC: /seller/kyc*, beside the seller router rather than inside it.
+  ['/api/v1/seller', sellerKycRoutes],
   ['/api/v1/sellers', sellersRoutes],
   ['/api/v1/ai', aiRoutes],
 ];

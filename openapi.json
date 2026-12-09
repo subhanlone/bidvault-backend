@@ -1660,6 +1660,240 @@
         }
       }
     },
+    "/seller/kyc/upload-signature": {
+      "post": {
+        "tags": [
+          "Seller"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Signed parameters for ONE identity photo, uploaded straight to Cloudinary as an authenticated (private) asset. Ask again for each photo: the public id is signed. For an enrolled seller, or a paused one (to appeal). 20 an hour per account",
+        "responses": {
+          "200": {
+            "description": "Signed upload parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/KycUploadSignature"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An administrator account, or not a seller (code not-seller)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; retry after the window resets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/seller/kyc": {
+      "get": {
+        "tags": [
+          "Seller"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The signed-in account's own identity verification: its state, the payout account (last 4 IBAN digits only), whether selling is paused and why, and the bank list the form offers. Never the CNIC number, the IBAN or the photos",
+        "responses": {
+          "200": {
+            "description": "Your verification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/KycStatus"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but the wrong role for this route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Seller"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Send identity documents: the CNIC number, both photos (public ids from signed KYC uploads) and a payout account in your name. A first submission for an enrolled seller; a re-verification when an admin asked for new documents (same CNIC); an appeal when selling is paused (same CNIC as the approved one, if any). A bank change waiting for review is replaced. 5 a day per account",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitKycRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Received; now waiting for an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/KycStatus"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An administrator account, or not a seller (code not-seller)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused: documents already waiting (kyc-pending), identity already verified (kyc-approved), the CNIC belongs to another account (cnic-in-use), or a different CNIC than before (cnic-changed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A photo is not your own KYC upload, is used already, or front and back are the same (bad-image)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; retry after the window resets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/seller/enroll": {
       "post": {
         "tags": [
@@ -1670,7 +1904,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Become a seller. Instant, no approval step. Needs the terms accepted (at the version in GET /settings/public), a confirmation of being 18 or older, and a city and province; phone and bio are optional. Idempotent: an account that is already a seller gets its record back unchanged",
+        "summary": "Become a seller. Instant, no approval step; listing needs an approved identity verification (POST /seller/kyc). Needs the terms accepted (at the version in GET /settings/public) and a city and province; phone and bio are optional. Idempotent: an account that is already a seller gets its record back unchanged",
         "requestBody": {
           "content": {
             "application/json": {
@@ -8059,6 +8293,48 @@
           }
         }
       },
+      "SubmitKycRequest": {
+        "type": "object",
+        "properties": {
+          "cnicNumber": {
+            "type": "string"
+          },
+          "cnicFrontPublicId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "cnicBackPublicId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "bankName": {
+            "type": "string"
+          },
+          "bankNameOther": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100
+          },
+          "accountTitle": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100
+          },
+          "iban": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cnicNumber",
+          "cnicFrontPublicId",
+          "cnicBackPublicId",
+          "bankName",
+          "accountTitle",
+          "iban"
+        ]
+      },
       "EnrollSellerRequest": {
         "type": "object",
         "properties": {
@@ -8070,10 +8346,6 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 40
-          },
-          "confirmAdult": {
-            "type": "boolean",
-            "const": true
           },
           "city": {
             "type": "string",
@@ -8104,7 +8376,6 @@
         "required": [
           "acceptTerms",
           "termsVersion",
-          "confirmAdult",
           "city",
           "province"
         ]
@@ -9959,6 +10230,239 @@
           "refundBuyers"
         ],
         "additionalProperties": false
+      },
+      "KycUploadSignature": {
+        "type": "object",
+        "properties": {
+          "signature": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "apiKey": {
+            "type": "string"
+          },
+          "cloudName": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "publicId": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "const": "jpg"
+          },
+          "type": {
+            "type": "string",
+            "const": "authenticated"
+          },
+          "allowedFormats": {
+            "type": "string"
+          },
+          "headers": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "signature",
+          "timestamp",
+          "apiKey",
+          "cloudName",
+          "folder",
+          "publicId",
+          "format",
+          "type",
+          "allowedFormats",
+          "headers"
+        ],
+        "additionalProperties": false
+      },
+      "KycStatus": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "NOT_SUBMITTED",
+              "PENDING",
+              "REJECTED",
+              "APPROVED",
+              "REVERIFY_REQUIRED"
+            ]
+          },
+          "underReview": {
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KycSubmissionKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "submittedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rejectReason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KycRejectReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rejectNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reverifyReason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KycRejectReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reverifyNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cnicLast4": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "pauseReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appealPending": {
+            "type": "boolean"
+          },
+          "bank": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SellerBankAccountSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pendingBank": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SellerBankAccountSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "banks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "underReview",
+          "kind",
+          "submittedAt",
+          "rejectReason",
+          "rejectNote",
+          "reverifyReason",
+          "reverifyNote",
+          "cnicLast4",
+          "paused",
+          "pauseReason",
+          "appealPending",
+          "bank",
+          "pendingBank",
+          "banks"
+        ],
+        "additionalProperties": false
+      },
+      "KycSubmissionKind": {
+        "type": "string",
+        "enum": [
+          "FIRST",
+          "REVERIFY",
+          "APPEAL"
+        ]
+      },
+      "KycRejectReason": {
+        "type": "string",
+        "enum": [
+          "IMAGE_UNCLEAR",
+          "CNIC_NUMBER_MISMATCH",
+          "CNIC_EXPIRED",
+          "NAME_MISMATCH",
+          "IBAN_INVALID",
+          "OTHER"
+        ]
+      },
+      "SellerBankAccountSummary": {
+        "type": "object",
+        "properties": {
+          "bankName": {
+            "type": "string"
+          },
+          "accountTitle": {
+            "type": "string"
+          },
+          "ibanLast4": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BankAccountStatus"
+          }
+        },
+        "required": [
+          "bankName",
+          "accountTitle",
+          "ibanLast4",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "BankAccountStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "APPROVED",
+          "REJECTED",
+          "REPLACED",
+          "ENDED"
+        ]
       },
       "PaginatedBidsWithAuction": {
         "type": "object",

@@ -794,6 +794,74 @@ export const UploadSignatureDto = z
   })
   .meta({ id: 'UploadSignature' });
 
+// ---- seller KYC (spec 6.4, 6.5) ------------------------------------------------------------
+
+export const KycSubmissionKind = z.enum(['FIRST', 'REVERIFY', 'APPEAL']).meta({ id: 'KycSubmissionKind' });
+export const KycRejectReason = z
+  .enum(['IMAGE_UNCLEAR', 'CNIC_NUMBER_MISMATCH', 'CNIC_EXPIRED', 'NAME_MISMATCH', 'IBAN_INVALID', 'OTHER'])
+  .meta({ id: 'KycRejectReason' });
+export const BankAccountStatus = z
+  .enum(['PENDING', 'APPROVED', 'REJECTED', 'REPLACED', 'ENDED'])
+  .meta({ id: 'BankAccountStatus' });
+
+/**
+ * Signed parameters for ONE KYC photo, uploaded straight to Cloudinary as an `authenticated` asset.
+ * Every field except `cloudName` and `apiKey`'s use is signed; ask for a new signature per photo.
+ */
+export const KycUploadSignatureDto = z
+  .object({
+    signature: z.string(),
+    timestamp: z.number().int(),
+    apiKey: z.string(),
+    cloudName: z.string(),
+    folder: z.string(),
+    publicId: z.string(),
+    format: z.literal('jpg'),
+    type: z.literal('authenticated'),
+    allowedFormats: z.string(),
+    headers: z.string(),
+  })
+  .meta({ id: 'KycUploadSignature' });
+
+/** A payout account as the seller sees it: never the full IBAN. */
+export const SellerBankAccountSummaryDto = z
+  .object({
+    bankName: z.string(),
+    accountTitle: z.string(),
+    ibanLast4: z.string(),
+    status: BankAccountStatus,
+  })
+  .meta({ id: 'SellerBankAccountSummary' });
+
+/**
+ * The signed-in seller's own KYC state. Never the full CNIC, IBAN or any image.
+ *
+ * `state` is REVERIFY_REQUIRED whenever an admin asked for new documents, with `underReview` true
+ * while the new ones wait; otherwise it is the latest submission's state. Being paused is
+ * separate (`paused`, `pauseReason`, `appealPending`). `bank` is the payout account (the approved
+ * one, else the one sent with the latest submission); `pendingBank` is a change waiting for an
+ * admin. `banks` is the list the form offers.
+ */
+export const KycStatusDto = z
+  .object({
+    state: z.enum(['NOT_SUBMITTED', 'PENDING', 'REJECTED', 'APPROVED', 'REVERIFY_REQUIRED']),
+    underReview: z.boolean(),
+    kind: KycSubmissionKind.nullable(),
+    submittedAt: z.string().nullable(),
+    rejectReason: KycRejectReason.nullable(),
+    rejectNote: z.string().nullable(),
+    reverifyReason: KycRejectReason.nullable(),
+    reverifyNote: z.string().nullable(),
+    cnicLast4: z.string().nullable(),
+    paused: z.boolean(),
+    pauseReason: z.string().nullable(),
+    appealPending: z.boolean(),
+    bank: SellerBankAccountSummaryDto.nullable(),
+    pendingBank: SellerBankAccountSummaryDto.nullable(),
+    banks: z.array(z.string()),
+  })
+  .meta({ id: 'KycStatus' });
+
 export const ApprovalDto = z
   .object({
     listingId: z.string(),

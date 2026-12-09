@@ -59,7 +59,6 @@ afterAll(async () => {
 const enrolment = (overrides: Record<string, unknown> = {}) => ({
   acceptTerms: true,
   termsVersion: SELLER_TERMS_VERSION,
-  confirmAdult: true,
   city: 'Lahore',
   province: 'Punjab',
   ...overrides,
@@ -109,7 +108,8 @@ describe('POST /seller/enroll', () => {
     });
     expect(row.sellerSince).toBeInstanceOf(Date);
     expect(row.sellerTermsAcceptedAt).toBeInstanceOf(Date);
-    expect(row.ageConfirmedAt).toBeInstanceOf(Date);
+    // Seller KYC: the 18+ checkbox is gone (the CNIC shows the age), so nothing is recorded here.
+    expect(row.ageConfirmedAt).toBeNull();
   });
 
   it('takes effect on the very next request, with the same buyer token', async () => {
@@ -167,7 +167,6 @@ describe('POST /seller/enroll', () => {
 
   it.each([
     ['terms not accepted', { acceptTerms: false }, 'acceptTerms'],
-    ['age not confirmed', { confirmAdult: false }, 'confirmAdult'],
     ['no city', { city: '' }, 'city'],
     ['no province', { province: undefined }, 'province'],
     ['an unknown province', { province: 'Atlantis' }, 'province'],
