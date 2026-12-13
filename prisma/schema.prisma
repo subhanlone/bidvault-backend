@@ -319,7 +319,8 @@ model User {
   ageConfirmedAt           DateTime?
   // City and province are public on the auction page. Phone is private: the winning buyer sees it
   // only once the sale is paid. Bio is shown on the seller's profile. None of it is a CNIC or a
-  // bank detail (those are deliberately not collected).
+  // bank detail: those are collected by seller KYC and live, encrypted, in SellerVerification and
+  // SellerBankAccount, never on User.
   sellerCity               String?
   sellerProvince           String?
   sellerPhone              String?

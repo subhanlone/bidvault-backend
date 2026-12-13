@@ -468,7 +468,7 @@ const documentInput = {
     // already has) and for the four hours settings (2,147,483,647, the integer column's own limit).
     // A value above those already failed, as a 500 from the database; it is now a 400 naming the
     // setting. Nothing the server could ever store is refused.
-    version: '14.3.0',
+    version: '14.4.0',
     description:
       'Auction platform API. Generated from the Zod schemas the server actually validates ' +
       'and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\n' +
