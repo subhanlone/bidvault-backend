@@ -176,12 +176,12 @@ describe('the five-year purge', () => {
     const bank = await prisma.sellerBankAccount.create({
       data: {
         userId, status: 'ENDED', bankName: 'OTHER', bankNameOther: 'A Small Local Bank', accountTitle: 'Legal Name Of Seller',
-        ibanEncrypted: encryptKyc('PK36SCBL0000001123456702'), ibanLast4: '6702', rejectNote: 'Title has a typo.', retainUntil,
+        ibanEncrypted: encryptKyc('PK36SCBL0000001123456702', { field: 'iban', userId }), ibanLast4: '6702', rejectNote: 'Title has a typo.', retainUntil,
       },
     });
     return prisma.sellerVerification.create({
       data: {
-        userId, status: 'ENDED', kind: 'FIRST', cnicLast4: '0004', cnicEncrypted: encryptKyc(cnicFor(4)),
+        userId, status: 'ENDED', kind: 'FIRST', cnicLast4: '0004', cnicEncrypted: encryptKyc(cnicFor(4), { field: 'cnic', userId }),
         cnicFingerprint: cnicFingerprint(cnicFor(4)),
         cnicFrontPublicId: `bidvault/kyc/test/kyc-${userId}-due-front`, cnicBackPublicId: `bidvault/kyc/test/kyc-${userId}-due-back`,
         bankAccountId: bank.id, retainUntil, reviewedAt: new Date('2020-01-01T00:00:00Z'),

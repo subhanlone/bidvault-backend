@@ -9,6 +9,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { hash } from '@node-rs/bcrypt';
+import { Prisma } from '@prisma/client';
 import { resData, resError, type Paginated } from './helpers/api.js';
 
 vi.mock('resend', () => ({
@@ -57,9 +58,13 @@ interface Detail {
   cnicNumber: string | null;
   cnicFrontUrl: string | null;
   cnicBackUrl: string | null;
-  bank: { bankName: string; accountTitle: string; iban: string | null };
+  bank: { bankName: string; isOtherBank: boolean; accountTitle: string | null; iban: string | null };
   accountName: string;
-  earlier: Array<{ status: string; rejectReason: string | null; submittedAt: string }>;
+  rejectReason: string | null;
+  rejectNote: string | null;
+  reverifyReason: string | null;
+  reverifyNote: string | null;
+  earlier: Array<{ id: string; kind: string; status: string; rejectReason: string | null; rejectNote: string | null; submittedAt: string }>;
   warnings: Array<{ kind: string; at: string }>;
 }
 
@@ -197,7 +202,7 @@ describe('the detail', () => {
     expect(res.headers['cache-control']).toBe('no-store');
     const d = resData<Detail>(res);
     expect(d.cnicNumber).toBe(s.cnic);
-    expect(d.bank).toEqual({ bankName: 'Meezan Bank Limited', accountTitle: s.name, iban: IBAN });
+    expect(d.bank).toEqual({ bankName: 'Meezan Bank Limited', isOtherBank: false, accountTitle: s.name, iban: IBAN });
     expect(d.cnicFrontUrl).toBe('https://private.example.invalid/front');
     expect(d.cnicBackUrl).toBe('https://private.example.invalid/back');
     expect(d.accountName).toBe(s.name);
@@ -211,6 +216,35 @@ describe('the detail', () => {
     expect(metadata).not.toContain(IBAN.slice(-4));
   });
 
+  it('shows the row\'s own decision, only the attempts before it (with id and kind), and marks a typed bank name', async () => {
+    const s = await enrolFreshSeller();
+    const typed = await request(app).post(api('/seller/kyc')).set(auth(s.token)).send({
+      cnicNumber: s.cnic,
+      cnicFrontPublicId: `bidvault/kyc/test/kyc-${s.id}-${crypto.randomUUID()}-front`,
+      cnicBackPublicId: `bidvault/kyc/test/kyc-${s.id}-${crypto.randomUUID()}-back`,
+      bankName: 'OTHER',
+      bankNameOther: 'A Small Local Bank',
+      accountTitle: s.name,
+      iban: IBAN,
+    });
+    expect(typed.status).toBe(201);
+    const first = (await prisma.sellerVerification.findFirstOrThrow({ where: { userId: s.id, status: 'PENDING' } })).id;
+    expect((await reject(first, { reason: 'OTHER', note: 'The account title is cut off.' })).status).toBe(200);
+    const second = await submitFor(s);
+
+    const older = resData<Detail>(await detail(first));
+    expect(older).toMatchObject({ rejectReason: 'OTHER', rejectNote: 'The account title is cut off.', reverifyReason: null, reverifyNote: null });
+    expect(older.bank).toMatchObject({ bankName: 'A Small Local Bank', isOtherBank: true });
+    expect(older.earlier).toEqual([]);
+
+    const newer = resData<Detail>(await detail(second));
+    expect(newer).toMatchObject({ rejectReason: null, rejectNote: null });
+    expect(newer.bank.isOtherBank).toBe(false);
+    expect(newer.earlier).toEqual([
+      expect.objectContaining({ id: first, kind: 'FIRST', status: 'REJECTED', rejectReason: 'OTHER', rejectNote: 'The account title is cut off.' }),
+    ]);
+  });
+
   it('warns when the CNIC was seen on another account\'s ended or rejected row', async () => {
     const s = await enrolFreshSeller();
     const old = await enrolFreshSeller();
@@ -221,7 +255,7 @@ describe('the detail', () => {
       await prisma.sellerVerification.create({
         data: {
           userId: old.id, status, kind: 'FIRST', cnicFingerprint: cnicFingerprint(s.cnic), cnicLast4: s.cnic.slice(-4),
-          cnicEncrypted: status === 'ENDED' ? encryptKyc(s.cnic) : null, bankAccountId: bank.id,
+          cnicEncrypted: status === 'ENDED' ? encryptKyc(s.cnic, { field: 'cnic', userId: old.id }) : null, bankAccountId: bank.id,
         },
       });
     }
@@ -300,6 +334,21 @@ describe('reject', () => {
 });
 
 describe('one decision per submission', () => {
+  it('a database failure during a decision is logged by operation and code only, never its message', async () => {
+    const s = await enrolFreshSeller();
+    const id = await submitFor(s);
+    const leaky = new Prisma.PrismaClientKnownRequestError(`write failed for CNIC ${s.cnic}`, { code: 'P2034', clientVersion: 'test' });
+    vi.spyOn(prisma, '$transaction').mockRejectedValueOnce(leaky);
+
+    const res = await approve(id);
+    expect(res.status).toBe(500);
+    const logged = JSON.stringify(vi.mocked(console.error).mock.calls);
+    expect(logged).toContain('KycOperationError');
+    expect(logged).toContain('approveVerification');
+    expect(logged).toContain('P2034');
+    expect(logged).not.toContain(s.cnic);
+  });
+
   it('a second decision on the same submission is refused', async () => {
     const s = await enrolFreshSeller();
     const id = await submitFor(s);

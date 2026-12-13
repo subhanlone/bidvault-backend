@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { checkKycEnv } from '../src/config/kyc-env.js';
+import { envSchema } from '../src/config/env.js';
 
 const key = () => randomBytes(32).toString('base64');
 
@@ -54,21 +56,27 @@ describe('checkKycEnv', () => {
     expect(all).not.toContain(same);
   });
 
-  it('fails a missing KYC_ENV', () => {
-    const messages = checkKycEnv(valid({ KYC_ENV: undefined }));
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toContain('KYC_ENV');
-  });
-
-  it('fails a KYC_ENV outside the three', () => {
-    expect(checkKycEnv(valid({ KYC_ENV: 'staging' }))).toHaveLength(1);
-  });
-
-  it.each(['production', 'development', 'test'])('accepts KYC_ENV=%s', (value) => {
-    expect(checkKycEnv(valid({ KYC_ENV: value }))).toEqual([]);
+  it('leaves KYC_ENV to the env schema, which checks it once (one rule, one place)', () => {
+    expect(checkKycEnv(valid({ KYC_ENV: 'staging' }))).toEqual([]);
+    expect(checkKycEnv(valid({ KYC_ENV: undefined }))).toEqual([]);
   });
 
   it('does not tie KYC_ENV to NODE_ENV (D1)', () => {
     expect(checkKycEnv(valid({ KYC_ENV: 'production', NODE_ENV: 'development' }))).toEqual([]);
+  });
+});
+
+describe('KYC_ENV in the env schema', () => {
+  const kycEnv = envSchema.shape.KYC_ENV;
+
+  it('fails a missing KYC_ENV, and one outside the three, without echoing the value', () => {
+    expect(kycEnv.safeParse(undefined).success).toBe(false);
+    const staging = kycEnv.safeParse('staging');
+    expect(staging.success).toBe(false);
+    expect(JSON.stringify(z.flattenError(staging.error!))).not.toContain('staging');
+  });
+
+  it.each(['production', 'development', 'test'])('accepts KYC_ENV=%s', (value) => {
+    expect(kycEnv.safeParse(value).success).toBe(true);
   });
 });

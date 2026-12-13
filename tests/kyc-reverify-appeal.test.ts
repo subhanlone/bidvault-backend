@@ -85,7 +85,7 @@ async function cnicOf(userId: string): Promise<string> {
   const row = await prisma.sellerVerification.findFirstOrThrow({
     where: { userId, status: { in: ['APPROVED', 'REVERIFY_REQUIRED'] } },
   });
-  return decryptKyc(row.cnicEncrypted!);
+  return decryptKyc(row.cnicEncrypted!, { field: 'cnic', userId });
 }
 
 /** New documents through the real route, with the same CNIC as before. */
@@ -170,6 +170,18 @@ describe('the admin asks for new documents', () => {
     expect(await prisma.auditLog.count({ where: { action: 'SELLER_KYC_REVERIFY_REQUESTED', entityId: id } })).toBe(1);
     await vi.waitFor(() => expect(sent.filter((m) => m.to === w.seller.email)).toHaveLength(1));
     expect(sent.find((m) => m.to === w.seller.email)!.html).toContain('The photo of the back is cut off.');
+  });
+
+  it('tells the seller in-app when it cancels their waiting bank change, and says nothing when none waits', async () => {
+    expect((await request(app).post(api('/seller/bank-account')).set(auth(w.seller.token)).send(NEW_PAYOUT_ACCOUNT)).status).toBe(201);
+    expect((await askForNewDocuments((await approvedRow(w.seller.id)).id)).status).toBe(200);
+    const cancelled = await prisma.notification.findMany({ where: { userId: w.seller.id, type: 'SELLER_BANK_CHANGE_REJECTED' } });
+    expect(cancelled).toHaveLength(1);
+    expect(cancelled[0].message).toContain('4567');
+    expect(cancelled[0].message).toMatch(/new identity documents/);
+
+    expect((await askForNewDocuments((await approvedRow(w.otherSeller.id)).id)).status).toBe(200);
+    expect(await prisma.notification.count({ where: { userId: w.otherSeller.id, type: 'SELLER_BANK_CHANGE_REJECTED' } })).toBe(0);
   });
 
   it('is refused for a paused seller, for a row that is not APPROVED, and without a note for OTHER', async () => {

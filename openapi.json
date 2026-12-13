@@ -11384,6 +11384,9 @@
               "bankName": {
                 "type": "string"
               },
+              "isOtherBank": {
+                "type": "boolean"
+              },
               "accountTitle": {
                 "type": [
                   "string",
@@ -11399,6 +11402,7 @@
             },
             "required": [
               "bankName",
+              "isOtherBank",
               "accountTitle",
               "iban"
             ],
@@ -11416,11 +11420,49 @@
               "null"
             ]
           },
+          "rejectReason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KycRejectReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rejectNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reverifyReason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KycRejectReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reverifyNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "earlier": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/KycSubmissionKind"
+                },
                 "status": {
                   "$ref": "#/components/schemas/KycVerificationStatus"
                 },
@@ -11434,13 +11476,22 @@
                     }
                   ]
                 },
+                "rejectNote": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "submittedAt": {
                   "type": "string"
                 }
               },
               "required": [
+                "id",
+                "kind",
                 "status",
                 "rejectReason",
+                "rejectNote",
                 "submittedAt"
               ],
               "additionalProperties": false
@@ -11481,6 +11532,10 @@
           "accountName",
           "paused",
           "pauseReason",
+          "rejectReason",
+          "rejectNote",
+          "reverifyReason",
+          "reverifyNote",
           "earlier",
           "warnings"
         ],
@@ -11661,6 +11716,9 @@
           "bankName": {
             "type": "string"
           },
+          "isOtherBank": {
+            "type": "boolean"
+          },
           "accountTitle": {
             "type": [
               "string",
@@ -11676,6 +11734,7 @@
         },
         "required": [
           "bankName",
+          "isOtherBank",
           "accountTitle",
           "iban"
         ],

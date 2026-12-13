@@ -13,6 +13,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { hash } from '@node-rs/bcrypt';
+import { Prisma } from '@prisma/client';
 import { resData, resError } from './helpers/api.js';
 
 vi.mock('resend', () => ({
@@ -133,7 +134,7 @@ async function seedRow(
       status: bankStatus,
       bankName: 'Meezan Bank Limited',
       accountTitle: 'KYC Seller',
-      ibanEncrypted: rowStatus === 'REJECTED' ? null : encryptKyc(IBAN),
+      ibanEncrypted: rowStatus === 'REJECTED' ? null : encryptKyc(IBAN, { field: 'iban', userId: s.id }),
       ibanLast4: IBAN.slice(-4),
     },
   });
@@ -143,7 +144,7 @@ async function seedRow(
       userId: s.id,
       status: rowStatus,
       kind,
-      cnicEncrypted: rejected ? null : encryptKyc(cnic),
+      cnicEncrypted: rejected ? null : encryptKyc(cnic, { field: 'cnic', userId: s.id }),
       cnicFingerprint: cnicFingerprint(cnic),
       cnicLast4: cnic.slice(-4),
       cnicFrontPublicId: rejected ? null : imageId(s.id),
@@ -301,6 +302,61 @@ describe('one CNIC, one account', () => {
     expect(JSON.stringify(refused.body)).not.toContain(a.id);
   });
 
+  it('the database refuses the second holder when the code check cannot see the first (uncommitted)', async () => {
+    const a = await enrolFreshSeller();
+    const b = await enrolFreshSeller();
+    b.cnic = a.cnic;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    let written!: () => void;
+    const aWritten = new Promise<void>((resolve) => { written = resolve; });
+
+    // A's PENDING row, inserted but not committed: B's code check cannot see it, so B reaches its
+    // own insert and waits there on the exclusion constraint until A commits.
+    const holder = prisma.$transaction(async (tx) => {
+      const bank = await tx.sellerBankAccount.create({
+        data: { userId: a.id, bankName: 'Meezan Bank Limited', accountTitle: 'KYC Seller', ibanLast4: '6702' },
+      });
+      await tx.sellerVerification.create({
+        data: {
+          userId: a.id, kind: 'FIRST', cnicFingerprint: cnicFingerprint(a.cnic), cnicLast4: a.cnic.slice(-4),
+          cnicFrontPublicId: imageId(a.id), cnicBackPublicId: imageId(a.id), bankAccountId: bank.id,
+        },
+      });
+      written();
+      await released;
+    }, { timeout: 20_000 });
+
+    await aWritten;
+    const second = submit(b).then((res) => res);
+    await vi.waitFor(async () => {
+      const [{ n }] = await prisma.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      expect(n).toBeGreaterThan(0);
+    }, { timeout: 10_000, interval: 50 });
+    release();
+    await holder;
+
+    const res = await second;
+    expect(res.status).toBe(409);
+    expect(resError(res).code).toBe('cnic-in-use');
+    expect(await prisma.sellerVerification.count({ where: { userId: b.id } })).toBe(0);
+  });
+
+  it('a database failure is logged with its safe Prisma code, never its message', async () => {
+    const s = await enrolFreshSeller();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(prisma, '$transaction').mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError(`write failed for CNIC ${s.cnic}`, { code: 'P2034', clientVersion: 'test' }),
+    );
+
+    expect((await submit(s)).status).toBe(500);
+    const logged = JSON.stringify(errors.mock.calls);
+    expect(logged).toContain('submitKyc');
+    expect(logged).toContain('P2034');
+    expect(logged).not.toContain(s.cnic);
+  });
+
   it('a CNIC whose holder\'s rows all ended or were rejected is free again', async () => {
     const a = await enrolFreshSeller();
     const b = await enrolFreshSeller();
@@ -410,7 +466,7 @@ describe('appeal', () => {
     const s = await enrolFreshSeller();
     await seedRow(s, 'APPROVED');
     const change = await prisma.sellerBankAccount.create({
-      data: { userId: s.id, status: 'PENDING', bankName: 'Meezan Bank Limited', accountTitle: 'KYC Seller', ibanEncrypted: encryptKyc(IBAN), ibanLast4: '6702' },
+      data: { userId: s.id, status: 'PENDING', bankName: 'Meezan Bank Limited', accountTitle: 'KYC Seller', ibanEncrypted: encryptKyc(IBAN, { field: 'iban', userId: s.id }), ibanLast4: '6702' },
     });
     await pause(s, 'Paused with a bank change waiting.');
     const res = await submit(s);
@@ -463,6 +519,14 @@ describe('upload signature', () => {
 });
 
 describe('limits', () => {
+  it('submit rate limit: a request refused as invalid (400) does not use up the five', async () => {
+    const s = await enrolFreshSeller();
+    for (let i = 0; i < 6; i += 1) {
+      expect((await submit(s, body(s, { iban: 'PK36SCBL0000001123456703' }))).status).toBe(400);
+    }
+    expect((await submit(s)).status).toBe(201);
+  });
+
   it('submit rate limit: the sixth POST /seller/kyc in a day is refused', async () => {
     const s = await enrolFreshSeller();
     for (let i = 0; i < 5; i += 1) {

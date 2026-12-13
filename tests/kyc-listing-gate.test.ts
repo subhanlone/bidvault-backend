@@ -75,7 +75,7 @@ async function kycRow(userId: string, status: 'PENDING' | 'REJECTED' | 'REVERIFY
       status: status === 'REVERIFY_REQUIRED' ? 'APPROVED' : status,
       bankName: 'Meezan Bank Limited',
       accountTitle: 'Gate Seller',
-      ibanEncrypted: encryptKyc('PK36SCBL0000001123456702'),
+      ibanEncrypted: encryptKyc('PK36SCBL0000001123456702', { field: 'iban', userId }),
       ibanLast4: '6702',
     },
   });
@@ -84,7 +84,7 @@ async function kycRow(userId: string, status: 'PENDING' | 'REJECTED' | 'REVERIFY
       userId,
       status,
       kind: 'FIRST',
-      cnicEncrypted: encryptKyc(cnic),
+      cnicEncrypted: encryptKyc(cnic, { field: 'cnic', userId }),
       cnicFingerprint: cnicFingerprint(cnic),
       cnicLast4: cnic.slice(-4),
       bankAccountId: bank.id,

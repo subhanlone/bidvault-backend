@@ -67,7 +67,7 @@ describe('approving an appeal is one transaction', () => {
       .send({ reason: 'Buyers reported fake items.' });
     expect(paused.status).toBe(200);
     const appealed = await request(app).post(api('/seller/kyc')).set(auth(w.seller.token)).send({
-      cnicNumber: decryptKyc(earlier.cnicEncrypted!),
+      cnicNumber: decryptKyc(earlier.cnicEncrypted!, { field: 'cnic', userId: w.seller.id }),
       cnicFrontPublicId: `bidvault/kyc/test/kyc-${w.seller.id}-${crypto.randomUUID()}-front`,
       cnicBackPublicId: `bidvault/kyc/test/kyc-${w.seller.id}-${crypto.randomUUID()}-back`,
       bankName: 'Meezan Bank Limited',

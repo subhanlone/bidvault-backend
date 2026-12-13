@@ -16,7 +16,8 @@ import { dispatchEmail, sendBankChangeRequestedEmail } from './email.service.js'
  *   audit metadata. Only the last four digits leave.
  * - A Prisma error from a KYC write can carry those values (the exclusion constraint's detail names
  *   the fingerprint and the other account; a validation error prints its arguments), so it never
- *   leaves this module: it becomes a KycOperationError that names only the operation.
+ *   leaves this module: it becomes a KycOperationError that names only the operation and the
+ *   Prisma error code. kyc-review.service.ts follows the same rule through kycTransaction.
  * - Lock order: the user row first, then the KYC rows.
  */
 
@@ -72,9 +73,22 @@ export type SubmitKycResult =
  * the original error may hold a public id or a fingerprint, so it is dropped, not attached.
  */
 export class KycOperationError extends Error {
-  constructor(readonly operation: string) {
+  /** The Prisma error code (P2034 and the like) when there was one: a fixed code, never a value. */
+  readonly code?: string;
+
+  constructor(readonly operation: string, cause?: unknown) {
     super(`KYC operation failed: ${operation}`);
     this.name = 'KycOperationError';
+    if (cause instanceof Prisma.PrismaClientKnownRequestError) this.code = cause.code;
+  }
+}
+
+/** One KYC write transaction: whatever it throws leaves as a KycOperationError (see above). */
+export async function kycTransaction<T>(operation: string, write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  try {
+    return await prisma.$transaction(write);
+  } catch (error) {
+    throw new KycOperationError(operation, error);
   }
 }
 
@@ -290,7 +304,7 @@ export async function submitKyc(userId: string, input: SubmitKycInput): Promise<
           bankName: input.bankName,
           bankNameOther: input.bankName === 'OTHER' ? (input.bankNameOther ?? null) : null,
           accountTitle: input.accountTitle,
-          ibanEncrypted: encryptKyc(iban),
+          ibanEncrypted: encryptKyc(iban, { field: 'iban', userId }),
           ibanLast4: iban.slice(-4),
         },
         select: { id: true },
@@ -299,7 +313,7 @@ export async function submitKyc(userId: string, input: SubmitKycInput): Promise<
         data: {
           userId,
           kind,
-          cnicEncrypted: encryptKyc(cnic),
+          cnicEncrypted: encryptKyc(cnic, { field: 'cnic', userId }),
           cnicFingerprint: fingerprint,
           cnicLast4: cnic.slice(-4),
           cnicFrontPublicId: front,
@@ -337,7 +351,7 @@ export async function submitKyc(userId: string, input: SubmitKycInput): Promise<
     });
   } catch (error) {
     if (isOneHolderViolation(error)) return { kind: 'cnic-in-use' };
-    throw new KycOperationError('submitKyc');
+    throw new KycOperationError('submitKyc', error);
   }
 
   if (decision.kind !== 'ok') return { kind: decision.kind };
@@ -376,7 +390,7 @@ export async function requestBankChange(userId: string, input: BankChangeInput):
         return { kind: 'change-pending' as const };
       }
       const current = await tx.sellerBankAccount.findFirst({ where: { userId, status: 'APPROVED' }, select: { ibanEncrypted: true } });
-      if (current?.ibanEncrypted && decryptKyc(current.ibanEncrypted) === iban) return { kind: 'same-iban' as const };
+      if (current?.ibanEncrypted && decryptKyc(current.ibanEncrypted, { field: 'iban', userId }) === iban) return { kind: 'same-iban' as const };
 
       const row = await tx.sellerBankAccount.create({
         data: {
@@ -384,7 +398,7 @@ export async function requestBankChange(userId: string, input: BankChangeInput):
           bankName: input.bankName,
           bankNameOther: input.bankName === 'OTHER' ? (input.bankNameOther ?? null) : null,
           accountTitle: input.accountTitle,
-          ibanEncrypted: encryptKyc(iban),
+          ibanEncrypted: encryptKyc(iban, { field: 'iban', userId }),
           ibanLast4: iban.slice(-4),
         },
         select: { id: true },
@@ -402,8 +416,8 @@ export async function requestBankChange(userId: string, input: BankChangeInput):
       });
       return { kind: 'ok' as const, email: user.email, name: user.name };
     });
-  } catch {
-    throw new KycOperationError('requestBankChange');
+  } catch (error) {
+    throw new KycOperationError('requestBankChange', error);
   }
 
   if (outcome.kind !== 'ok') return { kind: outcome.kind };

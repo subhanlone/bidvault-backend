@@ -897,11 +897,25 @@ export const KycDetailDto = z
     cnicNumber: z.string().nullable(),
     cnicFrontUrl: z.string().nullable(),
     cnicBackUrl: z.string().nullable(),
-    bank: z.object({ bankName: z.string(), accountTitle: z.string().nullable(), iban: z.string().nullable() }),
+    bank: z.object({ bankName: z.string(), isOtherBank: z.boolean(), accountTitle: z.string().nullable(), iban: z.string().nullable() }),
     accountName: z.string(),
     paused: z.boolean(),
     pauseReason: z.string().nullable(),
-    earlier: z.array(z.object({ status: KycVerificationStatus, rejectReason: KycRejectReason.nullable(), submittedAt: z.string() })),
+    rejectReason: KycRejectReason.nullable(),
+    rejectNote: z.string().nullable(),
+    reverifyReason: KycRejectReason.nullable(),
+    reverifyNote: z.string().nullable(),
+    // The attempts before this one, newest first.
+    earlier: z.array(
+      z.object({
+        id: z.string(),
+        kind: KycSubmissionKind,
+        status: KycVerificationStatus,
+        rejectReason: KycRejectReason.nullable(),
+        rejectNote: z.string().nullable(),
+        submittedAt: z.string(),
+      }),
+    ),
     warnings: z.array(z.object({ kind: z.enum(['cnic-seen-on-ended', 'cnic-seen-on-rejected']), at: z.string() })),
   })
   .meta({ id: 'KycDetail' });
@@ -925,7 +939,7 @@ export const BankChangeQueueItemDto = z
 export const PaginatedBankChangesDto = paginated('PaginatedBankChanges', BankChangeQueueItemDto);
 
 const BankAccountViewDto = z
-  .object({ bankName: z.string(), accountTitle: z.string().nullable(), iban: z.string().nullable() })
+  .object({ bankName: z.string(), isOtherBank: z.boolean(), accountTitle: z.string().nullable(), iban: z.string().nullable() })
   .meta({ id: 'BankAccountView' });
 
 /**

@@ -48,8 +48,9 @@ router.get(
 router.post(
   '/kyc',
   requireAuth(['BUYER']),
-  kycSubmitRateLimit,
+  // After validation: a request refused as invalid never reaches the CNIC check the limit guards.
   validateBody(submitKycSchema),
+  kycSubmitRateLimit,
   asyncHandler<z.infer<typeof submitKycSchema>>(async (req, res) => {
     const result = await submitKyc(req.auth!.userId, req.body);
     switch (result.kind) {

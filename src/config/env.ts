@@ -24,7 +24,8 @@ if (process.env.NODE_ENV !== 'test') {
 /** A secret that may be absent; blank or whitespace-only is treated as absent. */
 const optionalSecret = z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.string().min(1).optional());
 
-const schema = z.object({
+/** Exported so a test can check one field's rule without this module's validate-and-exit. */
+export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
   CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
@@ -101,7 +102,7 @@ const schema = z.object({
   RAILWAY_GIT_COMMIT_SHA: z.string().optional(),
 });
 
-const parsed = schema.safeParse(process.env);
+const parsed = envSchema.safeParse(process.env);
 
 if (!parsed.success) {
   console.error('Invalid environment variables:', z.flattenError(parsed.error).fieldErrors);

@@ -41,8 +41,8 @@ interface BankDetail {
   id: string;
   status: string;
   accountName: string;
-  requested: { bankName: string; accountTitle: string; iban: string | null };
-  current: { bankName: string; accountTitle: string; iban: string | null } | null;
+  requested: { bankName: string; isOtherBank: boolean; accountTitle: string | null; iban: string | null };
+  current: { bankName: string; isOtherBank: boolean; accountTitle: string | null; iban: string | null } | null;
 }
 
 const app = createApp();
@@ -179,7 +179,7 @@ describe('the admin queue and detail', () => {
     expect(res.headers['cache-control']).toBe('no-store');
     const d = resData<BankDetail>(res);
     expect(d.status).toBe('PENDING');
-    expect(d.requested).toEqual({ bankName: 'Meezan Bank Limited', accountTitle: 'Test Seller', iban: NEW_IBAN });
+    expect(d.requested).toEqual({ bankName: 'Meezan Bank Limited', isOtherBank: false, accountTitle: 'Test Seller', iban: NEW_IBAN });
     expect(d.current?.iban).toBe(CURRENT_IBAN);
 
     const viewed = await prisma.auditLog.findMany({ where: { action: 'SELLER_BANK_VIEWED', entityId: id } });
@@ -188,6 +188,13 @@ describe('the admin queue and detail', () => {
     const metadata = JSON.stringify(viewed[0].metadata ?? null);
     expect(metadata).not.toContain('4567');
     expect(metadata).not.toContain('6702');
+  });
+
+  it('the detail marks a bank name the seller typed (OTHER)', async () => {
+    await requestChange(w.seller.token, { ...NEW_ACCOUNT, bankName: 'OTHER', bankNameOther: 'A Small Local Bank' });
+    const d = resData<BankDetail>(await request(app).get(api(`/admin/seller-bank-accounts/${await pendingChangeId(w.seller.id)}`)).set(admin()));
+    expect(d.requested).toMatchObject({ bankName: 'A Small Local Bank', isOtherBank: true });
+    expect(d.current).toMatchObject({ bankName: 'Meezan Bank Limited', isOtherBank: false });
   });
 
   it('a bank row sent with identity documents is not a bank change: 404 here', async () => {

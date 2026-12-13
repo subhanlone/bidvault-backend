@@ -1,10 +1,10 @@
 import type { BankAccountStatus, KycRejectReason, KycStatus, KycSubmissionKind, Prisma } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
-import { decryptKyc } from '../security/kyc-crypto.js';
+import { decryptKyc, type KycCipherContext } from '../security/kyc-crypto.js';
 import { escapeLike } from '../utils/escape-like.js';
 import { decodeCursor, slicePage } from '../utils/pagination.js';
 import { deleteKycImages, privateImageUrl } from './kyc-storage.service.js';
-import { KycOperationError, latestPauseReason } from './seller-kyc.service.js';
+import { KycOperationError, kycTransaction, latestPauseReason } from './seller-kyc.service.js';
 import {
   dispatchEmail,
   sendAppealRejectedEmail,
@@ -128,20 +128,36 @@ export interface KycDetail {
   cnicNumber: string | null;
   cnicFrontUrl: string | null;
   cnicBackUrl: string | null;
-  /** accountTitle and iban are null once the row is purged (spec 6.8). */
-  bank: { bankName: string; accountTitle: string | null; iban: string | null };
+  /**
+   * bankName is the seller's own text when they picked OTHER (isOtherBank), so the admin knows it
+   * is not from the list. accountTitle and iban are null once the row is purged (spec 6.8).
+   */
+  bank: BankAccountView;
   /** The name on the BidVault account, to compare with the CNIC photo and the account title. */
   accountName: string;
   paused: boolean;
   pauseReason: string | null;
-  earlier: Array<{ status: KycStatus; rejectReason: KycRejectReason | null; submittedAt: string }>;
+  /** This row's own decision, when it has one. */
+  rejectReason: KycRejectReason | null;
+  rejectNote: string | null;
+  reverifyReason: KycRejectReason | null;
+  reverifyNote: string | null;
+  /** The account's attempts before this one, newest first (spec 6.7: "earlier attempts with their reasons"). */
+  earlier: Array<{
+    id: string;
+    kind: KycSubmissionKind;
+    status: KycStatus;
+    rejectReason: KycRejectReason | null;
+    rejectNote: string | null;
+    submittedAt: string;
+  }>;
   warnings: Array<{ kind: 'cnic-seen-on-ended' | 'cnic-seen-on-rejected'; at: string }>;
 }
 
-function decrypt(stored: string | null): string | null {
+function decrypt(stored: string | null, context: KycCipherContext): string | null {
   if (stored === null) return null;
   try {
-    return decryptKyc(stored);
+    return decryptKyc(stored, context);
   } catch {
     // A failed decryption carries nothing useful to log, and the stored value is not logged.
     throw new KycOperationError('decrypt');
@@ -161,9 +177,9 @@ export async function getVerificationDetail(id: string, adminId: string): Promis
 
   const [earlier, seenElsewhere] = await Promise.all([
     prisma.sellerVerification.findMany({
-      where: { userId: row.userId, id: { not: row.id } },
+      where: { userId: row.userId, id: { not: row.id }, submittedAt: { lt: row.submittedAt } },
       orderBy: { submittedAt: 'desc' },
-      select: { status: true, rejectReason: true, submittedAt: true },
+      select: { id: true, kind: true, status: true, rejectReason: true, rejectNote: true, submittedAt: true },
     }),
     row.cnicFingerprint
       ? prisma.sellerVerification.findMany({
@@ -183,18 +199,18 @@ export async function getVerificationDetail(id: string, adminId: string): Promis
     id: row.id,
     kind: row.kind,
     status: row.status,
-    cnicNumber: decrypt(row.cnicEncrypted),
+    cnicNumber: decrypt(row.cnicEncrypted, { field: 'cnic', userId: row.userId }),
     cnicFrontUrl: row.cnicFrontPublicId ? privateImageUrl(row.cnicFrontPublicId) : null,
     cnicBackUrl: row.cnicBackPublicId ? privateImageUrl(row.cnicBackPublicId) : null,
-    bank: {
-      bankName: row.bankAccount.bankName === 'OTHER' && row.bankAccount.bankNameOther ? row.bankAccount.bankNameOther : row.bankAccount.bankName,
-      accountTitle: row.bankAccount.accountTitle,
-      iban: decrypt(row.bankAccount.ibanEncrypted),
-    },
+    bank: bankView(row.bankAccount, row.userId),
     accountName: row.user.name,
     paused,
     pauseReason: paused ? await latestPauseReason(row.userId) : null,
-    earlier: earlier.map((e) => ({ status: e.status, rejectReason: e.rejectReason, submittedAt: e.submittedAt.toISOString() })),
+    rejectReason: row.rejectReason,
+    rejectNote: row.rejectNote,
+    reverifyReason: row.reverifyReason,
+    reverifyNote: row.reverifyNote,
+    earlier: earlier.map((e) => ({ ...e, submittedAt: e.submittedAt.toISOString() })),
     warnings: seenElsewhere.map((s) => ({
       kind: s.status === 'ENDED' ? ('cnic-seen-on-ended' as const) : ('cnic-seen-on-rejected' as const),
       at: s.submittedAt.toISOString(),
@@ -278,7 +294,7 @@ export async function approveVerification(id: string, adminId: string): Promise<
 
   const now = new Date();
   let restored = false;
-  const outcome = await prisma.$transaction(async (tx): Promise<KycDecisionResult> => {
+  const outcome = await kycTransaction('approveVerification', async (tx): Promise<KycDecisionResult> => {
     const locked = await lockPending(tx, id, owner.userId);
     if (!locked) return { kind: 'conflict', message: ALREADY_DECIDED };
     const { row, user } = locked;
@@ -362,7 +378,7 @@ export async function rejectVerification(
   const rejectNote = note ?? null;
   let photos: string[] = [];
   let appeal = false;
-  const outcome = await prisma.$transaction(async (tx): Promise<KycDecisionResult> => {
+  const outcome = await kycTransaction('rejectVerification', async (tx): Promise<KycDecisionResult> => {
     const locked = await lockPending(tx, id, owner.userId);
     if (!locked) return { kind: 'conflict', message: ALREADY_DECIDED };
     const { row } = locked;
@@ -437,7 +453,7 @@ export async function requestReverification(
 
   const now = new Date();
   const reverifyNote = note ?? null;
-  const outcome = await prisma.$transaction(async (tx): Promise<KycDecisionResult> => {
+  const outcome = await kycTransaction('requestReverification', async (tx): Promise<KycDecisionResult> => {
     const locked = await lockRow(tx, id, owner.userId);
     if (!locked) return { kind: 'not-found' };
     const { row, user } = locked;
@@ -448,10 +464,25 @@ export async function requestReverification(
       return { kind: 'conflict', message: 'Only an approved verification can be sent back for new documents.' };
     }
 
-    await tx.sellerBankAccount.updateMany({
+    // At most one: the partial unique index allows one PENDING bank row per user.
+    const waitingChange = await tx.sellerBankAccount.findFirst({
       where: { userId: row.userId, status: 'PENDING', verifications: { none: {} } },
-      data: { status: 'REJECTED', rejectNote: BANK_CHANGE_REVERIFY_NOTE, reviewedAt: now, reviewedById: adminId, ibanEncrypted: null },
+      select: { id: true, ibanLast4: true },
     });
+    if (waitingChange) {
+      await tx.sellerBankAccount.update({
+        where: { id: waitingChange.id },
+        data: { status: 'REJECTED', rejectNote: BANK_CHANGE_REVERIFY_NOTE, reviewedAt: now, reviewedById: adminId, ibanEncrypted: null },
+      });
+      await tx.notification.create({
+        data: {
+          userId: row.userId,
+          type: 'SELLER_BANK_CHANGE_REJECTED',
+          title: 'Payout account change cancelled',
+          message: `Your waiting change to the bank account${waitingChange.ibanLast4 ? ` ending ${waitingChange.ibanLast4}` : ''} was cancelled because we asked for new identity documents. Send the bank account you want with them.`,
+        },
+      });
+    }
     await tx.sellerVerification.update({
       where: { id: row.id },
       data: {
@@ -506,6 +537,19 @@ const BANK_CHANGE: Prisma.SellerBankAccountWhereInput = { verifications: { none:
 
 function shownBankName(row: { bankName: string; bankNameOther: string | null }): string {
   return row.bankName === 'OTHER' && row.bankNameOther ? row.bankNameOther : row.bankName;
+}
+
+/** A bank row as the admin sees it in a detail view: the full IBAN, decrypted. */
+function bankView(
+  r: { bankName: string; bankNameOther: string | null; accountTitle: string | null; ibanEncrypted: string | null },
+  userId: string,
+): BankAccountView {
+  return {
+    bankName: shownBankName(r),
+    isOtherBank: r.bankName === 'OTHER',
+    accountTitle: r.accountTitle,
+    iban: decrypt(r.ibanEncrypted, { field: 'iban', userId }),
+  };
 }
 
 export interface BankChangeQueueItem {
@@ -581,6 +625,8 @@ export async function listBankChanges(q: {
 
 interface BankAccountView {
   bankName: string;
+  /** True when bankName is what the seller typed after picking OTHER, not a name from the list. */
+  isOtherBank: boolean;
   /** Null once the row is purged. */
   accountTitle: string | null;
   /** Null once the row was rejected or purged. */
@@ -618,11 +664,6 @@ export async function getBankChangeDetail(id: string, adminId: string): Promise<
     data: { actorUserId: adminId, action: 'SELLER_BANK_VIEWED', entityType: 'SellerBankAccount', entityId: row.id },
   });
 
-  const view = (r: { bankName: string; bankNameOther: string | null; accountTitle: string | null; ibanEncrypted: string | null }): BankAccountView => ({
-    bankName: shownBankName(r),
-    accountTitle: r.accountTitle,
-    iban: decrypt(r.ibanEncrypted),
-  });
   return {
     id: row.id,
     status: row.status,
@@ -630,8 +671,8 @@ export async function getBankChangeDetail(id: string, adminId: string): Promise<
     rejectReason: row.rejectReason,
     rejectNote: row.rejectNote,
     accountName: row.user.name,
-    requested: view(row),
-    current: current ? view(current) : null,
+    requested: bankView(row, row.userId),
+    current: current ? bankView(current, row.userId) : null,
   };
 }
 
@@ -639,6 +680,7 @@ interface LockedBankRow {
   id: string;
   userId: string;
   status: BankAccountStatus;
+  // Set on every PENDING row: only rows of an ended account are purged, and those are ENDED first.
   ibanLast4: string;
 }
 
@@ -679,7 +721,7 @@ export async function approveBankChange(id: string, adminId: string): Promise<Ky
 
   const now = new Date();
   let ibanLast4 = '';
-  const outcome = await prisma.$transaction(async (tx): Promise<KycDecisionResult> => {
+  const outcome = await kycTransaction('approveBankChange', async (tx): Promise<KycDecisionResult> => {
     const row = await lockPendingChange(tx, id, owner.userId);
     if (!row) return { kind: 'conflict', message: CHANGE_ALREADY_DECIDED };
     ibanLast4 = row.ibanLast4;
@@ -722,7 +764,7 @@ export async function rejectBankChange(
 
   const now = new Date();
   const rejectNote = note ?? null;
-  const outcome = await prisma.$transaction(async (tx): Promise<KycDecisionResult> => {
+  const outcome = await kycTransaction('rejectBankChange', async (tx): Promise<KycDecisionResult> => {
     const row = await lockPendingChange(tx, id, owner.userId);
     if (!row) return { kind: 'conflict', message: CHANGE_ALREADY_DECIDED };
 

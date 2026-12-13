@@ -4,45 +4,69 @@ import { normalizeCnic } from '../src/config/kyc.js';
 import { cnicFingerprint, decryptKyc, encryptKyc } from '../src/security/kyc-crypto.js';
 
 const PLAIN = '3520212345671';
+const CTX = { field: 'cnic', userId: 'user-a' } as const;
+
+/** Runs fn and returns what it threw; fails the test if it threw nothing. */
+function thrownBy(fn: () => unknown): Error {
+  try {
+    fn();
+  } catch (error) {
+    expect(error).toBeInstanceOf(Error);
+    return error as Error;
+  }
+  throw new Error('expected a throw, got none');
+}
 
 describe('encryptKyc / decryptKyc', () => {
   it('round trips', () => {
-    expect(decryptKyc(encryptKyc(PLAIN))).toBe(PLAIN);
+    expect(decryptKyc(encryptKyc(PLAIN, CTX), CTX)).toBe(PLAIN);
   });
 
   it('gives a different result each time for the same value', () => {
-    expect(encryptKyc(PLAIN)).not.toBe(encryptKyc(PLAIN));
+    expect(encryptKyc(PLAIN, CTX)).not.toBe(encryptKyc(PLAIN, CTX));
   });
 
   it('is versioned base64url and does not contain the plaintext', () => {
-    const stored = encryptKyc(PLAIN);
+    const stored = encryptKyc(PLAIN, CTX);
     expect(stored).toMatch(/^v1:[\w-]+:[\w-]+:[\w-]+$/);
     expect(stored).not.toContain(PLAIN);
   });
 
+  it('refuses a value copied onto another account (it is bound to the account)', () => {
+    expect(() => decryptKyc(encryptKyc(PLAIN, CTX), { field: 'cnic', userId: 'user-b' })).toThrow();
+  });
+
+  it('refuses a value moved to the other column (a CNIC read as an IBAN)', () => {
+    expect(() => decryptKyc(encryptKyc(PLAIN, CTX), { field: 'iban', userId: 'user-a' })).toThrow();
+  });
+
   it('refuses a tampered ciphertext', () => {
-    const [version, iv, tag, ciphertext] = encryptKyc(PLAIN).split(':');
+    const [version, iv, tag, ciphertext] = encryptKyc(PLAIN, CTX).split(':');
     const flipped = (ciphertext[0] === 'A' ? 'B' : 'A') + ciphertext.slice(1);
-    expect(() => decryptKyc([version, iv, tag, flipped].join(':'))).toThrow();
+    expect(() => decryptKyc([version, iv, tag, flipped].join(':'), CTX)).toThrow();
   });
 
   it('refuses a tampered tag', () => {
-    const [version, iv, tag, ciphertext] = encryptKyc(PLAIN).split(':');
+    const [version, iv, tag, ciphertext] = encryptKyc(PLAIN, CTX).split(':');
     const flipped = (tag[0] === 'A' ? 'B' : 'A') + tag.slice(1);
-    expect(() => decryptKyc([version, iv, flipped, ciphertext].join(':'))).toThrow();
+    expect(() => decryptKyc([version, iv, flipped, ciphertext].join(':'), CTX)).toThrow();
+  });
+
+  it('refuses an IV or a tag of the wrong length', () => {
+    const [version, iv, tag, ciphertext] = encryptKyc(PLAIN, CTX).split(':');
+    const short = Buffer.alloc(8).toString('base64url');
+    expect(thrownBy(() => decryptKyc([version, short, tag, ciphertext].join(':'), CTX)).message).toMatch(/unknown format/);
+    expect(thrownBy(() => decryptKyc([version, iv, short, ciphertext].join(':'), CTX)).message).toMatch(/unknown format/);
   });
 
   it('refuses an unknown version', () => {
-    expect(() => decryptKyc(encryptKyc(PLAIN).replace(/^v1:/, 'v2:'))).toThrow();
+    expect(() => decryptKyc(encryptKyc(PLAIN, CTX).replace(/^v1:/, 'v2:'), CTX)).toThrow();
   });
 
   it('refuses malformed input without echoing it', () => {
-    expect(() => decryptKyc('not-a-ciphertext')).toThrow();
-    try {
-      decryptKyc('secret-looking-value');
-    } catch (error) {
-      expect((error as Error).message).not.toContain('secret-looking-value');
-    }
+    const error = thrownBy(() => decryptKyc('secret-looking-value', CTX));
+    expect(error.message).toMatch(/unknown format/);
+    expect(error.message).not.toContain('secret-looking-value');
   });
 });
 

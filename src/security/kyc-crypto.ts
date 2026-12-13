@@ -8,6 +8,10 @@ import { env } from '../config/env.js';
  * Stored form: `v1:<iv>:<tag>:<ciphertext>`, each part base64url. The `v1` prefix names the key
  * version so the key can be rotated later without guessing which key wrote a row.
  *
+ * Each value is bound to its column and its account as GCM additional data, so a ciphertext copied
+ * onto another account's row, or moved from the CNIC column to the IBAN column, fails to decrypt
+ * instead of being shown as that account's number.
+ *
  * Nothing here logs, and no error carries a value: a thrown message may end up in a log line or a
  * response, and these values are exactly what must not be there.
  */
@@ -31,15 +35,30 @@ function getFingerprintKey(): Buffer {
   return fingerprintKey;
 }
 
-export function encryptKyc(plain: string): string {
-  const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv(ALGORITHM, getEncryptionKey(), iv, { authTagLength: TAG_BYTES });
-  const ciphertext = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
-  return [VERSION, iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), ciphertext.toString('base64url')].join(':');
+/** Which column a value lives in and whose row it is: bound into the ciphertext. */
+export interface KycCipherContext {
+  field: 'cnic' | 'iban';
+  userId: string;
 }
 
-/** Throws on a wrong tag (tampering or wrong key), an unknown version, or a malformed value. */
-export function decryptKyc(stored: string): string {
+function additionalData(context: KycCipherContext): Buffer {
+  return Buffer.from(`bidvault-kyc|${VERSION}|${context.field}|${context.userId}`, 'utf8');
+}
+
+export function encryptKyc(plain: string, context: KycCipherContext): string {
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv(ALGORITHM, getEncryptionKey(), iv, { authTagLength: TAG_BYTES });
+  cipher.setAAD(additionalData(context));
+  const ciphertext = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const parts = [iv, cipher.getAuthTag(), ciphertext].map((bytes) => bytes.toString('base64url'));
+  return [VERSION, ...parts].join(':');
+}
+
+/**
+ * Throws on a wrong tag (tampering, wrong key, or a context other than the one it was written
+ * with), an unknown version, or a malformed value.
+ */
+export function decryptKyc(stored: string, context: KycCipherContext): string {
   const parts = stored.split(':');
   if (parts.length !== 4 || parts[0] !== VERSION) {
     throw new Error('KYC value has an unknown format or key version');
@@ -52,6 +71,7 @@ export function decryptKyc(stored: string): string {
   }
   const decipher = createDecipheriv(ALGORITHM, getEncryptionKey(), iv, { authTagLength: TAG_BYTES });
   decipher.setAuthTag(tag);
+  decipher.setAAD(additionalData(context));
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
 }
 

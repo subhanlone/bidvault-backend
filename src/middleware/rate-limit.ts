@@ -216,7 +216,8 @@ export const kycUploadSignatureRateLimit = makeLimiter({
 
 /**
  * Seller KYC: submissions. Five a day per account. Without a limit, `cnic-in-use` would tell
- * anyone with a seller account, as often as they liked, whether a CNIC is registered here.
+ * anyone with a seller account, as often as they liked, whether a CNIC is registered here. Mounted
+ * after body validation, so a request refused as invalid (400) does not count.
  */
 export const kycSubmitRateLimit = makeLimiter({
   name: 'kyc-submit-user',
