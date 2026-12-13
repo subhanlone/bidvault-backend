@@ -19,6 +19,8 @@ import {
 import { findOverduePayments, voidOverduePayment } from '../services/auction-control.service.js';
 import { AI_VALUATION_QUEUE, type AiValuationJobData, type AiValuationJobName } from '../queues/ai-valuation.queue.js';
 import { runAiValuation } from '../services/ai/run-ai-valuation.js';
+import { purgeExpiredKyc, sweepOrphanKycUploads } from '../services/kyc-retention.service.js';
+import { KYC_SWEEP_FIRST_RUN_MS, KYC_SWEEP_INTERVAL_MS } from '../config/kyc.js';
 
 // BV-025: close-auction.ts sends email through email.service.ts, which reads
 // emailNotifsEnabled via getPlatformSettings() -- this process needs the same cross-process
@@ -243,6 +245,33 @@ async function autoVoidOverduePayments(): Promise<void> {
 const paymentSweepTimer = setInterval(() => void autoVoidOverduePayments(), RECONCILE_INTERVAL_MS);
 paymentSweepTimer.unref();
 
+/**
+ * Seller KYC retention (spec 6.8): rows past their five years are purged, and uploads no submission
+ * points at are deleted after 24 hours. Logs counts only; a failure logs the error's class name and
+ * never its message, which can carry a Cloudinary public id.
+ */
+let kycSweepInFlight = false;
+
+async function runKycSweep(): Promise<void> {
+  if (kycSweepInFlight) return;
+  kycSweepInFlight = true;
+  try {
+    const now = new Date();
+    const purged = await purgeExpiredKyc(now);
+    const swept = await sweepOrphanKycUploads(now);
+    console.log(`[kyc-sweep] purged ${purged} expired row(s); deleted ${swept} orphan upload(s).`);
+  } catch (error) {
+    console.error(`[kyc-sweep] kyc sweep failed (${error instanceof Error ? error.name : 'unknown'})`);
+  } finally {
+    kycSweepInFlight = false;
+  }
+}
+
+const kycSweepFirstRun = setTimeout(() => void runKycSweep(), KYC_SWEEP_FIRST_RUN_MS);
+kycSweepFirstRun.unref();
+const kycSweepTimer = setInterval(() => void runKycSweep(), KYC_SWEEP_INTERVAL_MS);
+kycSweepTimer.unref();
+
 const heartbeatTimer = setInterval(writeHeartbeat, WORKER_HEARTBEAT_INTERVAL_MS);
 heartbeatTimer.unref();
 
@@ -251,6 +280,8 @@ async function shutdown() {
   clearInterval(fulfillmentSweepTimer);
   clearInterval(notShippedSweepTimer);
   clearInterval(paymentSweepTimer);
+  clearTimeout(kycSweepFirstRun);
+  clearInterval(kycSweepTimer);
   clearInterval(heartbeatTimer);
   await worker.close();
   await aiValuationWorker.close();

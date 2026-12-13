@@ -9,9 +9,11 @@
  * simultaneously is not reachable through this API's real surface — it is a backstop against
  * a future with more operations, not a limit this suite can trigger honestly.
  */
-import { describe, expect, it } from 'vitest';
-import type { Request, Response } from 'express';
-import { responseContract, takeViolations, violationCount } from '../src/middleware/response-contract.js';
+import { describe, expect, it, vi } from 'vitest';
+import express, { Router, type Request, type Response } from 'express';
+import request from 'supertest';
+import { contractMount, responseContract, takeViolations, violationCount } from '../src/middleware/response-contract.js';
+import { errorHandler } from '../src/middleware/error-handler.js';
 
 function fakeExchange(statusCode: number) {
   const req = { method: 'GET', baseUrl: '/api/v1', route: { path: '/health' } } as unknown as Request;
@@ -56,5 +58,48 @@ describe('response-contract violation tracking', () => {
 
     expect(violationCount()).toBe(2);
     takeViolations();
+  });
+});
+
+/**
+ * A route inside a router mounted at a prefix, the way app.ts mounts every module. When the
+ * handler throws, errorHandler answers after Express has left the router and reset req.baseUrl;
+ * the operation must still be known as the mounted one, not the route path alone.
+ */
+function mountedApp(handler: (req: Request, res: Response) => void) {
+  const app = express();
+  app.use(express.json());
+  app.use(responseContract());
+  const router = Router();
+  router.post('/seller-verifications/:id/approve', handler);
+  app.use('/api/v1/admin', contractMount, router);
+  app.use(errorHandler);
+  return app;
+}
+
+describe('the operation of a route inside a mounted router', () => {
+  it('a 500 from errorHandler records no violation (500s are not in the contract)', async () => {
+    takeViolations();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const app = mountedApp(() => {
+      throw new Error('boom');
+    });
+
+    const res = await request(app).post('/api/v1/admin/seller-verifications/abc/approve').send({});
+    expect(res.status).toBe(500);
+    expect(takeViolations()).toEqual([]);
+    errors.mockRestore();
+  });
+
+  it('a normal answer is still checked against the mounted operation', async () => {
+    takeViolations();
+    const app = mountedApp((_req, res) => {
+      res.json({ success: true, data: { status: 'NOT-A-STATUS' } });
+    });
+
+    expect((await request(app).post('/api/v1/admin/seller-verifications/abc/approve').send({})).status).toBe(200);
+    const drained = takeViolations();
+    expect(drained).toHaveLength(1);
+    expect(drained[0]).toContain('POST /admin/seller-verifications/{id}/approve 200 does not match its schema');
   });
 });

@@ -52,7 +52,8 @@ export async function enrollSeller(userId: string, input: EnrollSellerInput): Pr
         sellerSince: now,
         sellerTermsAcceptedAt: now,
         sellerTermsVersion: input.termsVersion,
-        ageConfirmedAt: now,
+        // Seller KYC: ageConfirmedAt is no longer written. The CNIC a seller verifies with shows
+        // their age (one is issued at 18), so the old 18+ checkbox is gone.
         sellerCity: input.city,
         sellerProvince: input.province,
         sellerPhone: input.phone ?? null,

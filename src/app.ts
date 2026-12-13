@@ -14,13 +14,15 @@ import reviewRoutes from './modules/reviews/reviews.routes.js';
 import settingsRoutes from './modules/settings/settings.routes.js';
 import sellerItemsRoutes from './modules/seller-items/seller-items.routes.js';
 import sellerRoutes from './modules/seller/seller.routes.js';
+import sellerKycRoutes from './modules/seller/kyc.routes.js';
+import adminKycRoutes from './modules/admin/kyc-admin.routes.js';
 import sellersRoutes from './modules/sellers/sellers.routes.js';
 import { adminReportRoutes, reportRoutes } from './modules/reports/reports.routes.js';
 import aiRoutes from './modules/ai/ai.routes.js';
 import { env, clientOrigins } from './config/env.js';
 import { maintenanceGuard } from './middleware/maintenance.js';
 import { errorHandler, notFound } from './middleware/error-handler.js';
-import { responseContract, violationCount } from './middleware/response-contract.js';
+import { contractMount, responseContract, violationCount } from './middleware/response-contract.js';
 import { ok, fail } from './utils/response.js';
 import { asyncHandler } from './utils/async-handler.js';
 import { prisma } from './db/prisma.js';
@@ -53,11 +55,15 @@ export const routeMounts: Array<[string, express.Router]> = [
   ['/api/v1/payments', paymentRoutes],
   ['/api/v1/admin/reports', adminReportRoutes],
   ['/api/v1/admin', adminRoutes],
+  // Seller KYC, the admin's side: /admin/seller-verifications*.
+  ['/api/v1/admin', adminKycRoutes],
   ['/api/v1/notifications', notificationRoutes],
   ['/api/v1/reviews', reviewRoutes],
   ['/api/v1/settings', settingsRoutes],
   ['/api/v1/seller/items', sellerItemsRoutes],
   ['/api/v1/seller', sellerRoutes],
+  // Seller KYC: /seller/kyc*, beside the seller router rather than inside it.
+  ['/api/v1/seller', sellerKycRoutes],
   ['/api/v1/sellers', sellersRoutes],
   ['/api/v1/ai', aiRoutes],
 ];
@@ -194,7 +200,8 @@ export function createApp() {
     });
   }));
 
-  for (const [prefix, router] of routeMounts) app.use(prefix, router);
+  // contractMount keeps each router's prefix for the response contract (see response-contract.ts).
+  for (const [prefix, router] of routeMounts) app.use(prefix, contractMount, router);
 
   app.use(notFound);
   app.use(errorHandler);

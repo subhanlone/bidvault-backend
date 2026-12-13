@@ -76,6 +76,36 @@ CHECK, so:
   `operator does not exist`. The test "lets AuctionStatus be recreated the way Prisma does it"
   runs that conversion.
 
+### Seller KYC (20261208120000_seller_kyc)
+
+Prisma cannot declare an exclusion constraint or a partial unique index either, so these are
+hand-written in that migration, and `prisma migrate diff` (the CI drift gate) never sees them.
+`tests/kyc-schema.test.ts` is what notices one missing or changed:
+
+- **`btree_gist`**, the extension the exclusion constraint needs (it compares the fingerprint with
+  `=` and the user with `<>`, which a plain unique index cannot say, using GiST). The datasource
+  lists it, so Prisma writes the `CREATE EXTENSION`. A database must have it available: on a new
+  host, check that `SELECT name FROM pg_available_extensions WHERE name = 'btree_gist';` returns one
+  row before deploying.
+- **`SellerVerification_cnic_one_holder`**, an exclusion constraint: one CNIC fingerprint may be held
+  by one account at a time, while its row is PENDING, APPROVED or REVERIFY_REQUIRED.
+- **Four partial unique indexes**: at most one PENDING and at most one APPROVED row per user, on
+  `SellerVerification` and on `SellerBankAccount`. They are checked per statement, not at commit, so
+  every approval moves the old row out of APPROVED (to SUPERSEDED or REPLACED) before the new one
+  moves in.
+- **An index condition compares the enum with an enum literal**, `"status" = 'PENDING'`, not
+  `"status"::text`: PostgreSQL refuses `::text` there (42P17, functions in an index predicate must be
+  IMMUTABLE). This is the opposite of the CHECK rule above, and it has a cost: the conditions are
+  typed as the enum.
+- **So changing a `KycStatus` or `BankAccountStatus` value is a by-hand migration.** Prisma recreates
+  an enum as `<Enum>_new` and converts the column with `USING`, which fails while an index or the
+  constraint names the old type. Drop the exclusion constraint and the partial indexes first, change
+  the enum, then create them again with the same names and conditions.
+- **`20261213120000_kyc_purge_personal_fields`** makes `SellerVerification.cnicLast4`,
+  `SellerBankAccount.accountTitle` and `SellerBankAccount.ibanLast4` nullable, so the five-year purge
+  can clear them along with the numbers, photos, notes and fingerprint, keeping only status, reasons
+  and dates (spec 6.8). On a live row they are always set; only a purged row has them null.
+
 ## Accepted limits
 
 - **Clock skew.** End Now sets `endTime` from the API's clock, and the database requires

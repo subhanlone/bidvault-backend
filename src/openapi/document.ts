@@ -73,6 +73,13 @@ const unprocessable = (description: string) => ({
 const unauthorized = errBody('Missing, invalid or expired access token');
 const forbidden = errBody('Authenticated but the wrong role for this route');
 const notFound = errBody('Not found');
+/**
+ * Seller KYC (spec 6.6): the routes that put an item up for auction also need an approved identity
+ * verification. Same 403 as the role refusal, told apart by `code`.
+ */
+const kycForbidden = errBody(
+  'The wrong role, or no approved identity verification yet (code kyc-required; POST /seller/kyc)',
+);
 
 /**
  * Declared only on the routes carrying their own limit, not on all forty-odd operations.
@@ -461,7 +468,7 @@ const documentInput = {
     // already has) and for the four hours settings (2,147,483,647, the integer column's own limit).
     // A value above those already failed, as a 500 from the database; it is now a 400 naming the
     // setting. Nothing the server could ever store is refused.
-    version: '14.3.0',
+    version: '14.4.0',
     description:
       'Auction platform API. Generated from the Zod schemas the server actually validates ' +
       'and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\n' +
@@ -772,14 +779,244 @@ const documentInput = {
         },
       },
     },
+    '/admin/seller-verifications': {
+      get: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Seller KYC queue (spec 6.7), oldest first. PENDING when status is omitted; q searches the ' +
+          "seller's name and email. Each item says whether it is a first submission, a re-verification " +
+          'or an appeal, which attempt it is, and whether selling is paused and why',
+        requestParams: { query: R.kycQueueQuerySchema },
+        responses: {
+          200: okBody(S.PaginatedKycQueueDto, 'A page of submissions'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+        },
+      },
+    },
+    '/admin/seller-verifications/{id}': {
+      get: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'One submission in full: the decrypted CNIC number and IBAN, five-minute links to both photos, ' +
+          "the account's earlier submissions, and warnings when the CNIC was seen on another account. " +
+          'Every opening is audit-logged (SELLER_KYC_VIEWED). Never cached',
+        requestParams: { path: z.object({ id: z.string() }) },
+        responses: {
+          200: okBody(S.KycDetailDto, 'The submission'),
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+        },
+      },
+    },
+    '/admin/seller-verifications/{id}/approve': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Approve a PENDING submission and the bank account sent with it. An earlier approved submission ' +
+          'is superseded and an earlier approved bank account replaced',
+        requestParams: { path: z.object({ id: z.string() }) },
+        responses: {
+          200: okBody(S.KycDecisionDto, 'Approved'),
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('The submission was already decided'),
+        },
+      },
+    },
+    '/admin/seller-verifications/{id}/reject': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Reject a PENDING submission and its bank account, with a reason the seller is shown (OTHER needs ' +
+          'a note). The numbers are cleared and the photos deleted; the seller may send new documents',
+        requestParams: { path: z.object({ id: z.string() }) },
+        requestBody: jsonRequest(R.kycDecisionSchema),
+        responses: {
+          200: okBody(S.KycDecisionDto, 'Rejected'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('The submission was already decided'),
+        },
+      },
+    },
+    '/admin/seller-verifications/{id}/request-reverification': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Ask an approved seller for new documents (spec 6.12), with a reason the seller is shown (OTHER needs a ' +
+          'note). APPROVED becomes REVERIFY_REQUIRED, so listing closes until new documents are approved; a ' +
+          'bank change still waiting is rejected. Refused for a paused seller (their way back is the appeal) ' +
+          'and for a row that is not APPROVED',
+        requestParams: { path: z.object({ id: z.string() }) },
+        requestBody: jsonRequest(R.kycDecisionSchema),
+        responses: {
+          200: okBody(S.KycDecisionDto, 'New documents requested'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('The seller is paused, or the row is not APPROVED'),
+        },
+      },
+    },
+    '/admin/seller-bank-accounts': {
+      get: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          "Payout account changes (spec 6.7), oldest first. PENDING when status is omitted; q searches the seller's " +
+          'name and email. Only changes a verified seller sent on their own: the account sent with identity ' +
+          'documents is decided with those documents',
+        requestParams: { query: R.bankQueueQuerySchema },
+        responses: {
+          200: okBody(S.PaginatedBankChangesDto, 'A page of bank account changes'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+        },
+      },
+    },
+    '/admin/seller-bank-accounts/{id}': {
+      get: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'One bank account change in full: the requested account and the current one, IBANs decrypted. ' +
+          'Every opening is audit-logged (SELLER_BANK_VIEWED). Never cached',
+        requestParams: { path: z.object({ id: z.string() }) },
+        responses: {
+          200: okBody(S.BankChangeDetailDto, 'The bank account change'),
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+        },
+      },
+    },
+    '/admin/seller-bank-accounts/{id}/approve': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Approve a PENDING change: the current account is replaced and payouts use the new one',
+        requestParams: { path: z.object({ id: z.string() }) },
+        responses: {
+          200: okBody(S.BankDecisionDto, 'Approved'),
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('The change was already decided'),
+        },
+      },
+    },
+    '/admin/seller-bank-accounts/{id}/reject': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Reject a PENDING change with a bank reason (NAME_MISMATCH, IBAN_INVALID, or OTHER with a note). ' +
+          'The IBAN is cleared; the current account stays',
+        requestParams: { path: z.object({ id: z.string() }) },
+        requestBody: jsonRequest(R.bankDecisionSchema),
+        responses: {
+          200: okBody(S.BankDecisionDto, 'Rejected'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('The change was already decided'),
+        },
+      },
+    },
+    '/seller/bank-account': {
+      post: {
+        tags: ['Seller'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Ask to change the payout bank account (spec 6.5). Needs an approved identity verification and ' +
+          'no account already waiting. The new account waits for an admin; payouts keep using the current ' +
+          'one. The seller is emailed and notified in-app. The current IBAN again is a field error on iban',
+        requestBody: jsonRequest(R.bankChangeSchema),
+        responses: {
+          201: okBody(S.KycStatusDto, 'The KYC status of the seller, with the account waiting as pendingBank'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+          409: errBody('not-approved (no approved verification) or bank-change-pending (one is already waiting)'),
+        },
+      },
+    },
+    '/seller/kyc/upload-signature': {
+      post: {
+        tags: ['Seller'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Signed parameters for ONE identity photo, uploaded straight to Cloudinary as an authenticated ' +
+          '(private) asset. Ask again for each photo: the public id is signed. For an enrolled seller, or a ' +
+          'paused one (to appeal). 20 an hour per account',
+        responses: {
+          200: okBody(S.KycUploadSignatureDto, 'Signed upload parameters'),
+          401: unauthorized,
+          403: errBody('An administrator account, or not a seller (code not-seller)'),
+          429: tooManyRequests,
+        },
+      },
+    },
+    '/seller/kyc': {
+      get: {
+        tags: ['Seller'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          "The signed-in account's own identity verification: its state, the payout account (last 4 IBAN " +
+          'digits only), whether selling is paused and why, and the bank list the form offers. Never the ' +
+          'CNIC number, the IBAN or the photos',
+        responses: {
+          200: okBody(S.KycStatusDto, 'Your verification'),
+          401: unauthorized,
+          403: forbidden,
+        },
+      },
+      post: {
+        tags: ['Seller'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          'Send identity documents: the CNIC number, both photos (public ids from signed KYC uploads) and ' +
+          'a payout account in your name. A first submission for an enrolled seller; a re-verification ' +
+          'when an admin asked for new documents (same CNIC); an appeal when selling is paused (same CNIC ' +
+          'as the approved one, if any). A bank change waiting for review is replaced. 5 a day per account',
+        requestBody: jsonRequest(R.submitKycSchema),
+        responses: {
+          201: okBody(S.KycStatusDto, 'Received; now waiting for an admin'),
+          400: badRequest,
+          401: unauthorized,
+          403: errBody('An administrator account, or not a seller (code not-seller)'),
+          409: errBody(
+            'Refused: documents already waiting (kyc-pending), identity already verified (kyc-approved), ' +
+              'the CNIC belongs to another account (cnic-in-use), or a different CNIC than before (cnic-changed)',
+          ),
+          422: unprocessable('A photo is not your own KYC upload, is used already, or front and back are the same (bad-image)'),
+          429: tooManyRequests,
+        },
+      },
+    },
     '/seller/enroll': {
       post: {
         tags: ['Seller'],
         security: [{ bearerAuth: [] }],
         summary:
-          'Become a seller. Instant, no approval step. Needs the terms accepted (at the version in ' +
-          'GET /settings/public), a confirmation of being 18 or older, and a city and province; phone ' +
-          'and bio are optional. Idempotent: an account that is already a seller gets its record back unchanged',
+          'Become a seller. Instant, no approval step; listing needs an approved identity verification ' +
+          '(POST /seller/kyc). Needs the terms accepted (at the version in GET /settings/public) and a city ' +
+          'and province; phone and bio are optional. Idempotent: an account that is already a seller gets ' +
+          'its record back unchanged',
         requestBody: jsonRequest(R.enrollSellerSchema),
         responses: {
           200: okBody(z.object({ user: S.UserDto }), 'The account, now a seller'),
@@ -969,7 +1206,7 @@ const documentInput = {
           201: okBody(S.ListingDto, 'Listing submitted for review'),
           400: badRequest,
           401: unauthorized,
-          403: forbidden,
+          403: kycForbidden,
           422: unprocessable(
             'A business rule was violated: price floor, increment ceiling, image ownership, ' +
             'category attributes, or the monthly selling limit (code SELLER_LIMIT_REACHED)',
@@ -988,7 +1225,7 @@ const documentInput = {
           200: okBody(S.ListingDto, 'Resubmitted for review'),
           400: badRequest,
           401: unauthorized,
-          403: forbidden,
+          403: kycForbidden,
           404: notFound,
           409: errBody('Only a rejected listing can be edited and resubmitted'),
           422: unprocessable(
@@ -1024,7 +1261,7 @@ const documentInput = {
         responses: {
           200: okBody(S.UploadSignatureDto, 'Upload params'),
           401: unauthorized,
-          403: forbidden,
+          403: kycForbidden,
           429: tooManyRequests,
         },
       },
@@ -1206,7 +1443,7 @@ const documentInput = {
         responses: {
           200: okBody(z.object({ listingId: z.string(), auctionId: z.string() }), 'Relisted'),
           401: unauthorized,
-          403: forbidden,
+          403: kycForbidden,
           404: notFound,
           409: errBody('The transaction is not VOIDED'),
         },

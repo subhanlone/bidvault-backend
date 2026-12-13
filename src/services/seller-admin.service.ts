@@ -23,7 +23,7 @@ export function sellerStatusOf(user: { isSeller: boolean; sellerRevokedAt: Date 
 
 const pkr = (n: number) => `PKR ${n.toLocaleString('en-US')}`;
 
-type LockedUser = { id: string; role: string; email: string; name: string; isSeller: boolean; sellerRevokedAt: Date | null };
+export type LockedUser = { id: string; role: string; email: string; name: string; isSeller: boolean; sellerRevokedAt: Date | null };
 
 async function lockUser(tx: Prisma.TransactionClient, userId: string): Promise<LockedUser | undefined> {
   const [row] = await tx.$queryRaw<LockedUser[]>`
@@ -113,20 +113,32 @@ export async function revokeSeller(
 
 export type RestoreSellerResult = { kind: 'ok' } | { kind: 'not-found' } | { kind: 'refused'; message: string };
 
-export async function restoreSeller(userId: string, adminUserId: string): Promise<RestoreSellerResult> {
-  const outcome = await prisma.$transaction(async (tx) => {
-    const user = await lockUser(tx, userId);
-    if (!user) return { kind: 'not-found' as const };
-    if (isAnonymized(user)) return { kind: 'refused' as const, message: 'This account is deleted.' };
-    if (user.isSeller) return { kind: 'refused' as const, message: 'This account can already sell.' };
-    if (!user.sellerRevokedAt) {
-      return { kind: 'refused' as const, message: 'This account never became a seller; there is nothing to restore.' };
-    }
+/**
+ * The restore itself, inside the caller's transaction: B5's restoreSeller, and an approved appeal
+ * (seller KYC 6.12), which lifts the pause in the same transaction as the documents. Locking the user
+ * row again is a no-op when the caller already holds it. `notify: false` leaves the in-app message to
+ * the caller (an appeal sends its own, one message). The status cache and the email are the caller's,
+ * after commit.
+ */
+export async function restoreSellerInTx(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  adminUserId: string,
+  opts: { notify: boolean },
+): Promise<{ kind: 'ok'; user: LockedUser } | { kind: 'not-found' } | { kind: 'refused'; message: string }> {
+  const user = await lockUser(tx, userId);
+  if (!user) return { kind: 'not-found' };
+  if (isAnonymized(user)) return { kind: 'refused', message: 'This account is deleted.' };
+  if (user.isSeller) return { kind: 'refused', message: 'This account can already sell.' };
+  if (!user.sellerRevokedAt) {
+    return { kind: 'refused', message: 'This account never became a seller; there is nothing to restore.' };
+  }
 
-    await tx.user.update({ where: { id: userId }, data: { isSeller: true, sellerRevokedAt: null } });
-    await tx.auditLog.create({
-      data: { actorUserId: adminUserId, action: 'SELLER_RESTORED', entityType: 'User', entityId: userId },
-    });
+  await tx.user.update({ where: { id: userId }, data: { isSeller: true, sellerRevokedAt: null } });
+  await tx.auditLog.create({
+    data: { actorUserId: adminUserId, action: 'SELLER_RESTORED', entityType: 'User', entityId: userId },
+  });
+  if (opts.notify) {
     await tx.notification.create({
       data: {
         userId,
@@ -135,8 +147,12 @@ export async function restoreSeller(userId: string, adminUserId: string): Promis
         message: 'An admin restored selling on your account. You can list items again.',
       },
     });
-    return { kind: 'ok' as const, user };
-  });
+  }
+  return { kind: 'ok', user };
+}
+
+export async function restoreSeller(userId: string, adminUserId: string): Promise<RestoreSellerResult> {
+  const outcome = await prisma.$transaction((tx) => restoreSellerInTx(tx, userId, adminUserId, { notify: true }));
 
   if (outcome.kind !== 'ok') return outcome;
   invalidateUserStatusCache(userId);

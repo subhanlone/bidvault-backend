@@ -201,3 +201,28 @@ export const uploadSignatureRateLimit = makeLimiter({
   keyGenerator: (req) => req.auth?.userId ?? keyByIp(req),
   message: 'Too many upload requests. Please try again later.',
 });
+
+/**
+ * Seller KYC: signatures for the two CNIC photos. Its own counter, not the listings' 10 an hour,
+ * so a seller who has just listed heavily can still verify; 20 leaves room for retakes.
+ */
+export const kycUploadSignatureRateLimit = makeLimiter({
+  name: 'kyc-upload-signature-user',
+  windowMs: HOUR,
+  limit: 20,
+  keyGenerator: (req) => req.auth?.userId ?? keyByIp(req),
+  message: 'Too many photo uploads. Please try again later.',
+});
+
+/**
+ * Seller KYC: submissions. Five a day per account. Without a limit, `cnic-in-use` would tell
+ * anyone with a seller account, as often as they liked, whether a CNIC is registered here. Mounted
+ * after body validation, so a request refused as invalid (400) does not count.
+ */
+export const kycSubmitRateLimit = makeLimiter({
+  name: 'kyc-submit-user',
+  windowMs: 24 * HOUR,
+  limit: 5,
+  keyGenerator: (req) => req.auth?.userId ?? keyByIp(req),
+  message: 'Too many verification attempts today. Please try again tomorrow.',
+});

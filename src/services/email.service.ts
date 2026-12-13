@@ -262,7 +262,109 @@ export async function sendSellingPausedEmail(
     </table>
     ${divider()}
     ${p(`Listings waiting for review were withdrawn. ${endedLiveAuctions ? 'Your live auctions were ended.' : 'Your live auctions will finish as normal.'} Sales you have already made continue: ship them and answer any dispute as usual.`)}
-    ${p('Contact support if you believe this is a mistake.')}
+    ${p('You can appeal with new documents from your seller page, or contact support if you believe this is a mistake.')}
+    `,
+  ));
+}
+
+// ---- seller KYC (spec 6.9). No CNIC digits and no IBAN digits beyond the last four. ----------
+
+export async function sendKycApprovedEmail(to: { email: string; name: string }): Promise<void> {
+  await send(to.email, 'Your identity is verified on BidVault', base(
+    'Identity verified',
+    `
+    ${h1('Your identity is verified')}
+    ${p(`Hi ${to.name}, an administrator approved your CNIC and payout account. You can list items on BidVault now.`)}
+    `,
+  ));
+}
+
+export async function sendKycRejectedEmail(to: { email: string; name: string }, reasonText: string, note?: string): Promise<void> {
+  await send(to.email, 'Your BidVault verification documents were not accepted', base(
+    'Documents not accepted',
+    `
+    ${h1('Your documents were not accepted')}
+    ${p(`Hi ${to.name}, an administrator could not accept the identity documents you sent.`)}
+    ${divider()}
+    <table width="100%" cellpadding="0" cellspacing="0">
+      ${infoRow('Reason', reasonText)}
+      ${note ? infoRow('Note', note) : ''}
+    </table>
+    ${divider()}
+    ${p('You can take new photos and send them again from your seller page.')}
+    `,
+  ));
+}
+
+export async function sendKycReverifyRequestedEmail(to: { email: string; name: string }, reasonText: string, note?: string): Promise<void> {
+  await send(to.email, 'BidVault needs new identity documents from you', base(
+    'New documents needed',
+    `
+    ${h1('Please send new identity documents')}
+    ${p(`Hi ${to.name}, an administrator asked you to verify your identity again. Until you do, you cannot list new items; your running auctions, sales and payouts carry on.`)}
+    ${divider()}
+    <table width="100%" cellpadding="0" cellspacing="0">
+      ${infoRow('Reason', reasonText)}
+      ${note ? infoRow('Note', note) : ''}
+    </table>
+    ${divider()}
+    ${p('Take new photos of the same CNIC and send them from your seller page.')}
+    `,
+  ));
+}
+
+export async function sendAppealRejectedEmail(to: { email: string; name: string }, reasonText: string, note?: string): Promise<void> {
+  await send(to.email, 'Your BidVault selling appeal was not accepted', base(
+    'Appeal not accepted',
+    `
+    ${h1('Your appeal was not accepted')}
+    ${p(`Hi ${to.name}, an administrator could not accept the documents you sent with your appeal, so selling stays paused on your account.`)}
+    ${divider()}
+    <table width="100%" cellpadding="0" cellspacing="0">
+      ${infoRow('Reason', reasonText)}
+      ${note ? infoRow('Note', note) : ''}
+    </table>
+    ${divider()}
+    ${p('You can appeal again with new documents from your seller page, or contact support.')}
+    `,
+  ));
+}
+
+export async function sendBankChangeRequestedEmail(to: { email: string; name: string }, ibanLast4: string): Promise<void> {
+  await send(to.email, 'A change to your BidVault payout account was requested', base(
+    'Payout account change',
+    `
+    ${h1('Payout account change requested')}
+    ${p(`Hi ${to.name}, a change of your payout bank account to an account ending ${ibanLast4} was requested on BidVault. An administrator will review it; payouts keep going to your current account until then.`)}
+    ${p("If this wasn't you, contact support.")}
+    `,
+  ));
+}
+
+export async function sendBankChangeApprovedEmail(to: { email: string; name: string }, ibanLast4: string): Promise<void> {
+  await send(to.email, 'Your new BidVault payout account is approved', base(
+    'Payout account approved',
+    `
+    ${h1('Your new payout account is approved')}
+    ${p(`Hi ${to.name}, an administrator approved your new payout bank account ending ${ibanLast4}. Payouts from now on go to this account.`)}
+    ${p("If this wasn't you, contact support.")}
+    `,
+  ));
+}
+
+export async function sendBankChangeRejectedEmail(to: { email: string; name: string }, reasonText: string, note?: string): Promise<void> {
+  await send(to.email, 'Your new BidVault payout account was not accepted', base(
+    'Payout account not accepted',
+    `
+    ${h1('Your new payout account was not accepted')}
+    ${p(`Hi ${to.name}, an administrator could not accept the payout bank account you sent. Payouts keep going to your current account.`)}
+    ${divider()}
+    <table width="100%" cellpadding="0" cellspacing="0">
+      ${infoRow('Reason', reasonText)}
+      ${note ? infoRow('Note', note) : ''}
+    </table>
+    ${divider()}
+    ${p('You can send a different account from your seller page.')}
     `,
   ));
 }

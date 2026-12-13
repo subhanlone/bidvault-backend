@@ -6,6 +6,8 @@ import { CATEGORIES } from '../modules/listings/category-attributes.js';
 // Side-effect-free too (type-only imports from Prisma).
 import { SELLER_ITEM_TABS } from '../modules/seller-items/seller-item-stage.js';
 import { SELLER_BIO_MAX, SELLER_PROVINCES } from '../config/seller.js';
+// Side-effect-free too (no imports at all).
+import { KYC_BANKS, isValidPkIban, normalizeCnic, normalizeIban } from '../config/kyc.js';
 import { ItemCondition } from './schemas.js';
 import { normalizePkMobile } from '../services/payment-gateway.service.js';
 
@@ -452,7 +454,8 @@ export const enrollSellerSchema = z
     acceptTerms: z.literal(true, { error: 'You must accept the seller terms' }),
     /** The version of the terms the form displayed (GET /settings/public → sellerTermsVersion). */
     termsVersion: z.string().trim().min(1).max(40),
-    confirmAdult: z.literal(true, { error: 'You must confirm you are 18 or older' }),
+    // Seller KYC (2026-12): `confirmAdult` was dropped; the CNIC shows the seller's age. The object
+    // is not strict, so an older client that still sends it is not refused.
     city: z.string().trim().min(2).max(60),
     province: z.enum(SELLER_PROVINCES),
     /** Private. Shown only to the buyer who has paid for one of this seller's items. */
@@ -469,6 +472,78 @@ export const enrollSellerSchema = z
       .optional(),
   })
   .meta({ id: 'EnrollSellerRequest' });
+
+// ---- seller KYC (spec 6.2, 6.5) -----------------------------------------------------------
+
+/** A Cloudinary public id the client got back from a signed KYC upload. Ownership is checked by the route. */
+const kycPublicId = z.string().trim().min(1).max(255);
+
+/** The payout account fields, shared by a KYC submission and a later bank change. */
+const kycBankFields = {
+  /** One of `banks` from GET /seller/kyc. `OTHER` needs `bankNameOther`. */
+  bankName: z.string().refine((v) => KYC_BANKS.includes(v), 'Choose a bank from the list'),
+  bankNameOther: z.string().trim().min(2).max(100).optional(),
+  accountTitle: z.string().trim().min(2).max(100),
+  /** `PK` + 24 characters in all; spaces allowed, any case. Must pass the ISO 13616 check. */
+  iban: z.string().refine((v) => isValidPkIban(normalizeIban(v)), 'Enter a valid Pakistani IBAN'),
+};
+const otherBankNamed = (v: { bankName: string; bankNameOther?: string }) => v.bankName !== 'OTHER' || v.bankNameOther !== undefined;
+const otherBankIssue = { path: ['bankNameOther'], message: "Enter the bank's name" };
+
+export const submitKycSchema = z
+  .object({
+    /** 13 digits, typed as `12345-1234567-1` or bare. Never echoed back. */
+    cnicNumber: z.string().trim().refine((v) => normalizeCnic(v) !== null, 'Enter the 13-digit CNIC number'),
+    cnicFrontPublicId: kycPublicId,
+    cnicBackPublicId: kycPublicId,
+    ...kycBankFields,
+  })
+  .refine(otherBankNamed, otherBankIssue)
+  .meta({ id: 'SubmitKycRequest' });
+
+/** A new payout account for a verified seller (spec 6.5); it waits for an admin. */
+export const bankChangeSchema = z.object(kycBankFields).refine(otherBankNamed, otherBankIssue).meta({ id: 'BankChangeRequest' });
+
+/** The KYC statuses an admin can list (spec 6.7 queue). */
+export const KYC_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'REVERIFY_REQUIRED', 'SUPERSEDED', 'ENDED'] as const;
+export const KYC_REJECT_REASONS = ['IMAGE_UNCLEAR', 'CNIC_NUMBER_MISMATCH', 'CNIC_EXPIRED', 'NAME_MISMATCH', 'IBAN_INVALID', 'OTHER'] as const;
+export const KYC_NOTE_MAX = 500;
+
+export const kycQueueQuerySchema = paginationQuerySchema.extend({
+  /** Which submissions to list; PENDING when omitted. */
+  status: z.enum(KYC_STATUSES).optional(),
+  /** Part of the seller's name or email. */
+  q: z.string().max(100).optional(),
+});
+
+/** An admin's reason for refusing documents. `OTHER` needs a note, which the seller is shown. */
+export const kycDecisionSchema = z
+  .object({
+    reason: z.enum(KYC_REJECT_REASONS),
+    note: z.string().trim().min(1).max(KYC_NOTE_MAX).optional(),
+  })
+  .refine((v) => v.reason !== 'OTHER' || v.note !== undefined, { path: ['note'], message: 'Say why in a note' })
+  .meta({ id: 'KycDecisionRequest' });
+
+export const BANK_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'REPLACED', 'ENDED'] as const;
+/** The reasons that apply to a bank account alone (the rest are about the CNIC). */
+export const BANK_REJECT_REASONS = ['NAME_MISMATCH', 'IBAN_INVALID', 'OTHER'] as const;
+
+export const bankQueueQuerySchema = paginationQuerySchema.extend({
+  /** Which bank changes to list; PENDING when omitted. */
+  status: z.enum(BANK_STATUSES).optional(),
+  /** Part of the seller's name or email. */
+  q: z.string().max(100).optional(),
+});
+
+/** An admin's reason for refusing a new payout account. `OTHER` needs a note. */
+export const bankDecisionSchema = z
+  .object({
+    reason: z.enum(BANK_REJECT_REASONS),
+    note: z.string().trim().min(1).max(KYC_NOTE_MAX).optional(),
+  })
+  .refine((v) => v.reason !== 'OTHER' || v.note !== undefined, { path: ['note'], message: 'Say why in a note' })
+  .meta({ id: 'BankDecisionRequest' });
 
 // ---- listing reports (G5) ---------------------------------------------------------------
 

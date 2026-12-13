@@ -28,6 +28,8 @@ const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { takeViolations } = await import('../src/middleware/response-contract.js');
 const { seedWorld, PASSWORD } = await import('./helpers/world.js');
+const { SELLER_TERMS_VERSION } = await import('../src/config/seller.js');
+const { givenApprovedKyc } = await import('./helpers/kyc.js');
 const { signAccessToken } = await import('../src/utils/jwt.js');
 const { invalidateSettingsCache } = await import('../src/services/settings.service.js');
 const { karachiMonthStart } = await import('../src/services/seller-limit.service.js');
@@ -72,6 +74,8 @@ async function makeSeller(email: string, extra: Record<string, unknown> = {}) {
       ageConfirmedAt: now, sellerCity: 'Lahore', sellerProvince: 'Punjab', ...extra,
     },
   });
+  // Listing needs an approved identity verification (seller KYC); these tests are about the limit.
+  await givenApprovedKyc(user.id);
   return { id: user.id, token: signAccessToken({ sub: user.id, role: 'BUYER' }) };
 }
 
@@ -346,7 +350,7 @@ describe('becoming a seller', () => {
   it('the welcome notification states the monthly limit', async () => {
     const buyer = await makeBuyer('enrolling@test.local');
     const res = await request(app).post(api('/seller/enroll')).set(auth(buyer.token)).send({
-      acceptTerms: true, termsVersion: '2026-10', confirmAdult: true, city: 'Lahore', province: 'Punjab',
+      acceptTerms: true, termsVersion: SELLER_TERMS_VERSION, city: 'Lahore', province: 'Punjab',
     });
     expect(res.status).toBe(200);
     const welcome = await prisma.notification.findFirst({ where: { userId: buyer.id, type: 'SELLER_WELCOME' } });

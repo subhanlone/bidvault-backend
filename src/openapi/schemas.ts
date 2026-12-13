@@ -91,6 +91,17 @@ export const NotificationType = z
     'SELLER_RESTORED',
     'SELLER_LIMIT_CHANGED',
     'SELLER_LIMIT_REQUESTED',
+    // Seller KYC.
+    'SELLER_KYC_SUBMITTED',
+    'SELLER_KYC_APPROVED',
+    'SELLER_KYC_REJECTED',
+    'SELLER_KYC_REVERIFY_REQUESTED',
+    'SELLER_APPEAL_RECEIVED',
+    'SELLER_APPEAL_APPROVED',
+    'SELLER_APPEAL_REJECTED',
+    'SELLER_BANK_CHANGE_REQUESTED',
+    'SELLER_BANK_CHANGE_APPROVED',
+    'SELLER_BANK_CHANGE_REJECTED',
   ])
   .meta({
     id: 'NotificationType',
@@ -782,6 +793,173 @@ export const UploadSignatureDto = z
     allowedFormats: z.string(),
   })
   .meta({ id: 'UploadSignature' });
+
+// ---- seller KYC (spec 6.4, 6.5) ------------------------------------------------------------
+
+export const KycSubmissionKind = z.enum(['FIRST', 'REVERIFY', 'APPEAL']).meta({ id: 'KycSubmissionKind' });
+export const KycRejectReason = z
+  .enum(['IMAGE_UNCLEAR', 'CNIC_NUMBER_MISMATCH', 'CNIC_EXPIRED', 'NAME_MISMATCH', 'IBAN_INVALID', 'OTHER'])
+  .meta({ id: 'KycRejectReason' });
+export const BankAccountStatus = z
+  .enum(['PENDING', 'APPROVED', 'REJECTED', 'REPLACED', 'ENDED'])
+  .meta({ id: 'BankAccountStatus' });
+
+/**
+ * Signed parameters for ONE KYC photo, uploaded straight to Cloudinary as an `authenticated` asset.
+ * Every field except `cloudName` and `apiKey`'s use is signed; ask for a new signature per photo.
+ */
+export const KycUploadSignatureDto = z
+  .object({
+    signature: z.string(),
+    timestamp: z.number().int(),
+    apiKey: z.string(),
+    cloudName: z.string(),
+    folder: z.string(),
+    publicId: z.string(),
+    format: z.literal('jpg'),
+    type: z.literal('authenticated'),
+    allowedFormats: z.string(),
+    headers: z.string(),
+  })
+  .meta({ id: 'KycUploadSignature' });
+
+/** A payout account as the seller sees it: never the full IBAN. */
+export const SellerBankAccountSummaryDto = z
+  .object({
+    bankName: z.string(),
+    // Null only once the row is purged, five years after the account ended (spec 6.8).
+    accountTitle: z.string().nullable(),
+    ibanLast4: z.string().nullable(),
+    status: BankAccountStatus,
+  })
+  .meta({ id: 'SellerBankAccountSummary' });
+
+/**
+ * The signed-in seller's own KYC state. Never the full CNIC, IBAN or any image.
+ *
+ * `state` is REVERIFY_REQUIRED whenever an admin asked for new documents, with `underReview` true
+ * while the new ones wait; otherwise it is the latest submission's state. Being paused is
+ * separate (`paused`, `pauseReason`, `appealPending`). `bank` is the payout account (the approved
+ * one, else the one sent with the latest submission); `pendingBank` is a change waiting for an
+ * admin. `banks` is the list the form offers.
+ */
+export const KycStatusDto = z
+  .object({
+    state: z.enum(['NOT_SUBMITTED', 'PENDING', 'REJECTED', 'APPROVED', 'REVERIFY_REQUIRED']),
+    underReview: z.boolean(),
+    kind: KycSubmissionKind.nullable(),
+    submittedAt: z.string().nullable(),
+    rejectReason: KycRejectReason.nullable(),
+    rejectNote: z.string().nullable(),
+    reverifyReason: KycRejectReason.nullable(),
+    reverifyNote: z.string().nullable(),
+    cnicLast4: z.string().nullable(),
+    paused: z.boolean(),
+    pauseReason: z.string().nullable(),
+    appealPending: z.boolean(),
+    bank: SellerBankAccountSummaryDto.nullable(),
+    pendingBank: SellerBankAccountSummaryDto.nullable(),
+    banks: z.array(z.string()),
+  })
+  .meta({ id: 'KycStatus' });
+
+export const KycVerificationStatus = z
+  .enum(['PENDING', 'APPROVED', 'REJECTED', 'REVERIFY_REQUIRED', 'SUPERSEDED', 'ENDED'])
+  .meta({ id: 'KycVerificationStatus' });
+
+/** One submission in the admin's queue. No document number: those are only in the detail. */
+export const KycQueueItemDto = z
+  .object({
+    id: z.string(),
+    userId: z.string(),
+    name: z.string(),
+    email: z.string(),
+    kind: KycSubmissionKind,
+    submittedAt: z.string(),
+    /** Which submission of this account it is: 1 for the first. */
+    attempt: z.number().int(),
+    paused: z.boolean(),
+    pauseReason: z.string().nullable(),
+  })
+  .meta({ id: 'KycQueueItem' });
+
+export const PaginatedKycQueueDto = paginated('PaginatedKycQueue', KycQueueItemDto);
+
+/**
+ * One submission in full, for the admin deciding it. The only place a CNIC number or IBAN is
+ * decrypted; the photo links expire after five minutes. Opening it is audit-logged.
+ */
+export const KycDetailDto = z
+  .object({
+    id: z.string(),
+    kind: KycSubmissionKind,
+    status: KycVerificationStatus,
+    cnicNumber: z.string().nullable(),
+    cnicFrontUrl: z.string().nullable(),
+    cnicBackUrl: z.string().nullable(),
+    bank: z.object({ bankName: z.string(), isOtherBank: z.boolean(), accountTitle: z.string().nullable(), iban: z.string().nullable() }),
+    accountName: z.string(),
+    paused: z.boolean(),
+    pauseReason: z.string().nullable(),
+    rejectReason: KycRejectReason.nullable(),
+    rejectNote: z.string().nullable(),
+    reverifyReason: KycRejectReason.nullable(),
+    reverifyNote: z.string().nullable(),
+    // The attempts before this one, newest first.
+    earlier: z.array(
+      z.object({
+        id: z.string(),
+        kind: KycSubmissionKind,
+        status: KycVerificationStatus,
+        rejectReason: KycRejectReason.nullable(),
+        rejectNote: z.string().nullable(),
+        submittedAt: z.string(),
+      }),
+    ),
+    warnings: z.array(z.object({ kind: z.enum(['cnic-seen-on-ended', 'cnic-seen-on-rejected']), at: z.string() })),
+  })
+  .meta({ id: 'KycDetail' });
+
+export const KycDecisionDto = z.object({ status: KycVerificationStatus }).meta({ id: 'KycDecision' });
+
+/** One bank account change in the admin's queue. Only the IBAN's last four digits. */
+export const BankChangeQueueItemDto = z
+  .object({
+    id: z.string(),
+    userId: z.string(),
+    name: z.string(),
+    email: z.string(),
+    submittedAt: z.string(),
+    bankName: z.string(),
+    accountTitle: z.string().nullable(),
+    ibanLast4: z.string().nullable(),
+  })
+  .meta({ id: 'BankChangeQueueItem' });
+
+export const PaginatedBankChangesDto = paginated('PaginatedBankChanges', BankChangeQueueItemDto);
+
+const BankAccountViewDto = z
+  .object({ bankName: z.string(), isOtherBank: z.boolean(), accountTitle: z.string().nullable(), iban: z.string().nullable() })
+  .meta({ id: 'BankAccountView' });
+
+/**
+ * One bank account change in full, for the admin deciding it: the requested account and the one
+ * payouts go to now, both decrypted. Opening it is audit-logged.
+ */
+export const BankChangeDetailDto = z
+  .object({
+    id: z.string(),
+    status: BankAccountStatus,
+    submittedAt: z.string(),
+    rejectReason: KycRejectReason.nullable(),
+    rejectNote: z.string().nullable(),
+    accountName: z.string(),
+    requested: BankAccountViewDto,
+    current: BankAccountViewDto.nullable(),
+  })
+  .meta({ id: 'BankChangeDetail' });
+
+export const BankDecisionDto = z.object({ status: BankAccountStatus }).meta({ id: 'BankDecision' });
 
 export const ApprovalDto = z
   .object({

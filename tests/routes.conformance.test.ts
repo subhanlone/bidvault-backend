@@ -22,6 +22,7 @@ const { createApp } = await import('../src/app.js');
 const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { seedWorld, PASSWORD } = await import('./helpers/world.js');
+const { SELLER_TERMS_VERSION } = await import('../src/config/seller.js');
 const { takeViolations, contractSize } = await import('../src/middleware/response-contract.js');
 type World = Awaited<ReturnType<typeof seedWorld>>;
 
@@ -870,10 +871,142 @@ describe('seller account', () => {
   it('POST /seller/enroll', async () => {
     hit('post', '/seller/enroll');
     const res = await request(app).post(api('/seller/enroll')).set(auth(w.buyer.token)).send({
-      acceptTerms: true, termsVersion: '2026-10', confirmAdult: true, city: 'Lahore', province: 'Punjab',
+      acceptTerms: true, termsVersion: SELLER_TERMS_VERSION, city: 'Lahore', province: 'Punjab',
     });
     expect(res.status).toBe(200);
     expect(resData<{ user: { isSeller: boolean } }>(res).user.isSeller).toBe(true);
+  });
+});
+
+describe('seller KYC (behaviour is in tests/kyc-submit.test.ts)', () => {
+  it('POST /seller/kyc/upload-signature', async () => {
+    hit('post', '/seller/kyc/upload-signature');
+    const res = await request(app).post(api('/seller/kyc/upload-signature')).set(auth(w.seller.token)).send({});
+    expect(res.status).toBe(200);
+    expect(resData<{ type: string }>(res).type).toBe('authenticated');
+  });
+
+  it('GET /seller/kyc', async () => {
+    hit('get', '/seller/kyc');
+    const res = await request(app).get(api('/seller/kyc')).set(auth(w.seller.token));
+    expect(res.status).toBe(200);
+    expect(resData<{ banks: string[] }>(res).banks.length).toBeGreaterThan(1);
+  });
+
+  it('POST /seller/kyc', async () => {
+    hit('post', '/seller/kyc');
+    // The same id for front and back is refused before any Cloudinary lookup, so this needs no
+    // network and still exercises a documented answer of the route.
+    const photo = `bidvault/kyc/test/kyc-${w.seller.id}-conformance`;
+    const res = await request(app).post(api('/seller/kyc')).set(auth(w.seller.token)).send({
+      cnicNumber: '35202-1234567-1', cnicFrontPublicId: photo, cnicBackPublicId: photo,
+      bankName: 'Meezan Bank Limited', accountTitle: 'Test Seller', iban: 'PK36SCBL0000001123456702',
+    });
+    expect(res.status).toBe(422);
+    expect(resError(res).code).toBe('bad-image');
+  });
+
+  // The admin side (behaviour is in tests/kyc-admin-review.test.ts). A submission is written
+  // straight to the database, so nothing here calls Cloudinary: the detail only signs links
+  // locally, and the reject case is the already-decided 409, which deletes no photo.
+  async function pendingSubmission(): Promise<string> {
+    const { givenPendingKyc } = await import('./helpers/kyc.js');
+    await givenPendingKyc(w.buyer.id);
+    return (await prisma.sellerVerification.findFirstOrThrow({ where: { userId: w.buyer.id, status: 'PENDING' } })).id;
+  }
+
+  it('GET /admin/seller-verifications', async () => {
+    hit('get', '/admin/seller-verifications');
+    const id = await pendingSubmission();
+    const res = await request(app).get(api('/admin/seller-verifications')).set(auth(w.admin.token));
+    expect(res.status).toBe(200);
+    expect(resData<Paginated<{ id: string }>>(res).items.map((i) => i.id)).toEqual([id]);
+  });
+
+  it('GET /admin/seller-verifications/{id}', async () => {
+    hit('get', '/admin/seller-verifications/{id}');
+    const id = await pendingSubmission();
+    const res = await request(app).get(api(`/admin/seller-verifications/${id}`)).set(auth(w.admin.token));
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('PENDING');
+  });
+
+  it('POST /admin/seller-verifications/{id}/approve', async () => {
+    hit('post', '/admin/seller-verifications/{id}/approve');
+    const id = await pendingSubmission();
+    const res = await request(app).post(api(`/admin/seller-verifications/${id}/approve`)).set(auth(w.admin.token)).send({});
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('APPROVED');
+  });
+
+  it('POST /admin/seller-verifications/{id}/reject', async () => {
+    hit('post', '/admin/seller-verifications/{id}/reject');
+    const id = (await prisma.sellerVerification.findFirstOrThrow({ where: { userId: w.seller.id, status: 'APPROVED' } })).id;
+    const res = await request(app)
+      .post(api(`/admin/seller-verifications/${id}/reject`))
+      .set(auth(w.admin.token))
+      .send({ reason: 'IMAGE_UNCLEAR' });
+    expect(res.status).toBe(409);
+  });
+
+  it('POST /admin/seller-verifications/{id}/request-reverification', async () => {
+    hit('post', '/admin/seller-verifications/{id}/request-reverification');
+    const id = (await prisma.sellerVerification.findFirstOrThrow({ where: { userId: w.seller.id, status: 'APPROVED' } })).id;
+    const res = await request(app)
+      .post(api(`/admin/seller-verifications/${id}/request-reverification`))
+      .set(auth(w.admin.token))
+      .send({ reason: 'CNIC_EXPIRED' });
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('REVERIFY_REQUIRED');
+  });
+
+  // Bank account changes (behaviour is in tests/kyc-bank-change.test.ts). The seeded seller has an
+  // approved KYC, so it may ask for a change.
+  const NEW_PAYOUT_ACCOUNT = { bankName: 'Meezan Bank Limited', accountTitle: 'Test Seller', iban: 'PK48MEZN0002020101234567' };
+  async function pendingBankChange(): Promise<string> {
+    const res = await request(app).post(api('/seller/bank-account')).set(auth(w.seller.token)).send(NEW_PAYOUT_ACCOUNT);
+    expect(res.status).toBe(201);
+    return (await prisma.sellerBankAccount.findFirstOrThrow({ where: { userId: w.seller.id, status: 'PENDING' } })).id;
+  }
+
+  it('POST /seller/bank-account', async () => {
+    hit('post', '/seller/bank-account');
+    await pendingBankChange();
+  });
+
+  it('GET /admin/seller-bank-accounts', async () => {
+    hit('get', '/admin/seller-bank-accounts');
+    const id = await pendingBankChange();
+    const res = await request(app).get(api('/admin/seller-bank-accounts')).set(auth(w.admin.token));
+    expect(res.status).toBe(200);
+    expect(resData<Paginated<{ id: string }>>(res).items.map((i) => i.id)).toEqual([id]);
+  });
+
+  it('GET /admin/seller-bank-accounts/{id}', async () => {
+    hit('get', '/admin/seller-bank-accounts/{id}');
+    const id = await pendingBankChange();
+    const res = await request(app).get(api(`/admin/seller-bank-accounts/${id}`)).set(auth(w.admin.token));
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('PENDING');
+  });
+
+  it('POST /admin/seller-bank-accounts/{id}/approve', async () => {
+    hit('post', '/admin/seller-bank-accounts/{id}/approve');
+    const id = await pendingBankChange();
+    const res = await request(app).post(api(`/admin/seller-bank-accounts/${id}/approve`)).set(auth(w.admin.token)).send({});
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('APPROVED');
+  });
+
+  it('POST /admin/seller-bank-accounts/{id}/reject', async () => {
+    hit('post', '/admin/seller-bank-accounts/{id}/reject');
+    const id = await pendingBankChange();
+    const res = await request(app)
+      .post(api(`/admin/seller-bank-accounts/${id}/reject`))
+      .set(auth(w.admin.token))
+      .send({ reason: 'NAME_MISMATCH' });
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('REJECTED');
   });
 });
 

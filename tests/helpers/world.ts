@@ -4,6 +4,7 @@ import { signAccessToken, signRefreshToken } from '../../src/utils/jwt.js';
 import { invalidateSettingsCache } from '../../src/services/settings.service.js';
 import { resetRateLimits } from '../../src/middleware/rate-limit.js';
 import { resetDatabase } from './db.js';
+import { givenApprovedKyc } from './kyc.js';
 
 /**
  * A small, complete world: one user per role and enough rows that every documented GET
@@ -92,6 +93,12 @@ export async function seedWorld(): Promise<World> {
     makeUser('Other Buyer', 'other-buyer@test.local', 'BUYER'),
     makeUser('Other Seller', 'other-seller@test.local', 'SELLER'),
   ]);
+
+  // Seller KYC (spec 6.6): only a seller with an approved identity verification can list, and the
+  // seeded sellers stand for sellers who have already been through it. A test about the gate
+  // itself enrols its own seller, or deletes these rows.
+  await givenApprovedKyc(seller.id);
+  await givenApprovedKyc(otherSeller.id);
 
   const pending = await prisma.listing.create({
     data: {

@@ -22,6 +22,7 @@ import { validateCategoryAttributes } from './category-attributes.js';
 import type { ListingDtoType } from '../../openapi/schemas.js';
 import { submitListingSchema, rejectListingSchema } from '../../openapi/requests.js';
 import { uploadSignatureRateLimit } from '../../middleware/rate-limit.js';
+import { requireApprovedKyc } from '../../middleware/kyc-gate.js';
 import { decodeCursor, parseLimit, slicePage } from '../../utils/pagination.js';
 import { generateListingCode } from '../../utils/listing-code.js';
 import { checkMonthlyLimit, lockSellerForListing, noteNearLimit } from '../../services/seller-limit.service.js';
@@ -215,6 +216,7 @@ async function approveOneListing(
 router.post(
   '/upload-signature',
   requireAuth(['SELLER']),
+  requireApprovedKyc,
   uploadSignatureRateLimit,
   asyncHandler((req, res) => {
     const timestamp = Math.round(Date.now() / 1000);
@@ -267,6 +269,7 @@ router.post(
 router.post(
   '/',
   requireAuth(['SELLER']),
+  requireApprovedKyc,
   validateBody(submitListingSchema),
   asyncHandler<z.infer<typeof submitListingSchema>>(async (req, res) => {
     const settings = await getPlatformSettings();
@@ -366,6 +369,7 @@ router.post(
 router.patch(
   '/:listingId',
   requireAuth(['SELLER']),
+  requireApprovedKyc,
   validateBody(submitListingSchema),
   asyncHandler<z.infer<typeof submitListingSchema>>(async (req, res) => {
     const existing = await prisma.listing.findUnique({ where: { id: req.params.listingId } });

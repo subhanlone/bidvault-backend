@@ -134,6 +134,23 @@ Production migrations apply on their own: `npm start` runs
 `prisma migrate deploy` before booting, so a migration that fails keeps the API
 down. Read [MIGRATIONS.md](./MIGRATIONS.md) before writing one.
 
+## Seller KYC
+
+Sellers verify their identity (CNIC photos and number, payout bank account) before they can list;
+an admin reviews each submission. Three environment variables, required (the app refuses to boot
+without them; see `.env.example` for how to make a key):
+
+- `KYC_ENCRYPTION_KEY`: 32 random bytes, base64. Encrypts CNIC numbers and IBANs (AES-256-GCM).
+- `KYC_FINGERPRINT_KEY`: 32 random bytes, base64, different from the first. Makes the keyed
+  fingerprint behind the one-CNIC-one-account rule.
+- `KYC_ENV`: `production`, `development` or `test`. Picks the Cloudinary folder,
+  `bidvault/kyc/<KYC_ENV>/`, which the daily orphan sweep lists and deletes from. Only the
+  production API and worker ever have `production`.
+
+The API and the worker need the same two keys. The worker runs the daily KYC sweep: records of an
+ended account are purged five years later, and photos no submission points at are deleted after
+24 hours. See [MIGRATIONS.md](./MIGRATIONS.md) for the constraints Prisma cannot see.
+
 ## Notes
 
 - Prices are integer PKR throughout.

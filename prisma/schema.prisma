@@ -8,7 +8,9 @@ generator client {
 datasource db {
   provider   = "postgresql"
   url        = env("DATABASE_URL")
-  extensions = [pg_trgm]
+  // btree_gist: SellerVerification_cnic_one_holder (the one-CNIC rule, 20261208120000_seller_kyc) is an
+  // exclusion constraint that compares text with = and the user id with <>, which gist needs it for.
+  extensions = [pg_trgm, btree_gist]
 }
 
 enum UserRole {
@@ -177,9 +179,21 @@ enum NotificationType {
   SELLER_RESTORED
   SELLER_LIMIT_CHANGED
   SELLER_LIMIT_REQUESTED
+  // Seller KYC (20261208120000_seller_kyc). Same order as NotificationType in src/openapi/schemas.ts.
+  SELLER_KYC_SUBMITTED
+  SELLER_KYC_APPROVED
+  SELLER_KYC_REJECTED
+  SELLER_KYC_REVERIFY_REQUESTED
+  SELLER_APPEAL_RECEIVED
+  SELLER_APPEAL_APPROVED
+  SELLER_APPEAL_REJECTED
+  SELLER_BANK_CHANGE_REQUESTED
+  SELLER_BANK_CHANGE_APPROVED
+  SELLER_BANK_CHANGE_REJECTED
 }
 
-// Every action the code has ever recorded (checked against the full git history on 2026-12-06).
+// Every action the code records, or is about to record (the first 21 were checked against the full git
+// history on 2026-12-06; the seller KYC ones were added with their migration, ahead of the code).
 // Not part of the API: no route returns audit entries.
 enum AuditAction {
   AUCTION_CANCELLED
@@ -203,6 +217,17 @@ enum AuditAction {
   USER_ANONYMIZED
   USER_REINSTATED
   USER_SUSPENDED
+  // Seller KYC. Not part of the API.
+  SELLER_KYC_SUBMITTED
+  SELLER_KYC_VIEWED
+  SELLER_KYC_APPROVED
+  SELLER_KYC_REJECTED
+  SELLER_KYC_REVERIFY_REQUESTED
+  SELLER_APPEAL_APPROVED
+  SELLER_BANK_CHANGE_REQUESTED
+  SELLER_BANK_VIEWED
+  SELLER_BANK_CHANGE_APPROVED
+  SELLER_BANK_CHANGE_REJECTED
 }
 
 // The table an AuditLog.entityId points into, spelled as the table is named.
@@ -213,6 +238,48 @@ enum AuditEntityType {
   Listing
   ListingReport
   User
+  SellerVerification
+  SellerBankAccount
+}
+
+// Seller KYC (spec 2026-12-05-seller-kyc-design.md, 6.1). The state of one verification row.
+// Renaming or removing a value means dropping and recreating, by hand, the constraint and the
+// partial unique indexes that name it (listed on SellerVerification and SellerBankAccount).
+enum KycStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  // An admin found an approved verification wrong and asked for new documents (6.12).
+  REVERIFY_REQUIRED
+  // An approved or re-verify row replaced by a newly approved one (6.12).
+  SUPERSEDED
+  // The seller's account ended (6.8); the row is kept until retainUntil.
+  ENDED
+}
+
+enum KycSubmissionKind {
+  FIRST
+  REVERIFY
+  APPEAL
+}
+
+// Why a verification (or a bank change) was refused or re-opened. A bank decision uses this enum
+// too, but the API allows only NAME_MISMATCH, IBAN_INVALID and OTHER there.
+enum KycRejectReason {
+  IMAGE_UNCLEAR
+  CNIC_NUMBER_MISMATCH
+  CNIC_EXPIRED
+  NAME_MISMATCH
+  IBAN_INVALID
+  OTHER
+}
+
+enum BankAccountStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REPLACED
+  ENDED
 }
 
 // BV-018: no route deletes a User today. When one is added it can only be anonymise-in-place
@@ -252,7 +319,8 @@ model User {
   ageConfirmedAt           DateTime?
   // City and province are public on the auction page. Phone is private: the winning buyer sees it
   // only once the sale is paid. Bio is shown on the seller's profile. None of it is a CNIC or a
-  // bank detail (those are deliberately not collected).
+  // bank detail: those are collected by seller KYC and live, encrypted, in SellerVerification and
+  // SellerBankAccount, never on User.
   sellerCity               String?
   sellerProvince           String?
   sellerPhone              String?
@@ -283,6 +351,11 @@ model User {
   reportsFiled             ListingReport[]             @relation("ReportsFiled")
   reportsResolved          ListingReport[]             @relation("ReportsResolved")
   ledgerEntries            LedgerEntry[]
+  sellerVerifications      SellerVerification[]        @relation("SellerVerifications")
+  sellerBankAccounts       SellerBankAccount[]         @relation("SellerBankAccounts")
+  kycReviewed              SellerVerification[]        @relation("KycReviewer")
+  kycReverifyRequested     SellerVerification[]        @relation("KycReverifyRequester")
+  bankAccountsReviewed     SellerBankAccount[]         @relation("BankReviewer")
 }
 
 model Listing {
@@ -764,4 +837,86 @@ model PlatformSetting {
   usdToPkrRate          Float    @default(280)
   supportEmail          String   @default("support@bidvault.tech")
   updatedAt             DateTime @updatedAt
+}
+
+// Seller KYC, one row per submission (spec 6.1). The CNIC and the images never leave the admin detail
+// endpoint; cnicLast4 is stored alone so the seller's status view never decrypts.
+model SellerVerification {
+  // Database rules, hand-written in 20261208120000_seller_kyc. Prisma neither creates nor diffs them
+  // (see MIGRATIONS.md); tests/kyc-schema.test.ts is what notices one missing:
+  // - SellerVerification_cnic_one_holder: an EXCLUDE constraint (needs btree_gist). Two different users
+  //   may not hold one cnicFingerprint in rows whose status is PENDING, APPROVED or REVERIFY_REQUIRED.
+  //   The same user may (an approved or re-verify row plus the PENDING row for the same CNIC).
+  // - SellerVerification_userId_pending_key and SellerVerification_userId_approved_key: partial unique
+  //   indexes, at most one PENDING and at most one APPROVED row per user. They are checked per statement,
+  //   not at commit, so an approval moves the row leaving APPROVED first.
+  // Renaming or removing a KycStatus value means dropping and recreating all three by hand.
+  id                    String            @id @default(cuid())
+  userId                String
+  status                KycStatus         @default(PENDING)
+  kind                  KycSubmissionKind
+  // Set when an admin asks for new documents on an approved row (6.12).
+  reverifyReason        KycRejectReason?
+  reverifyNote          String?
+  reverifyRequestedAt   DateTime?
+  reverifyRequestedById String?
+  // v1:<iv>:<tag>:<ciphertext>; null once purged. See src/security/kyc-crypto.ts.
+  cnicEncrypted         String?
+  // HMAC-SHA256 of the normalised CNIC, hex; null once purged. Used only for the one-CNIC rule.
+  cnicFingerprint       String?
+  // The last four digits, for display; null once purged (spec 6.8: status and dates only).
+  cnicLast4             String?
+  // Cloudinary public ids, never URLs; null once the images are deleted.
+  cnicFrontPublicId     String?
+  cnicBackPublicId      String?
+  // The bank row submitted with this verification. Restrict: a bank row cannot be deleted while a
+  // verification points at it.
+  bankAccountId         String
+  submittedAt           DateTime          @default(now())
+  reviewedAt            DateTime?
+  reviewedById          String?
+  rejectReason          KycRejectReason?
+  rejectNote            String?
+  // Set when the seller's account ends (6.8): five years after.
+  retainUntil           DateTime?
+  user                  User              @relation("SellerVerifications", fields: [userId], references: [id], onDelete: Restrict)
+  reviewedBy            User?             @relation("KycReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  reverifyRequestedBy   User?             @relation("KycReverifyRequester", fields: [reverifyRequestedById], references: [id], onDelete: Restrict)
+  bankAccount           SellerBankAccount @relation(fields: [bankAccountId], references: [id], onDelete: Restrict)
+
+  @@index([userId, submittedAt])
+  @@index([status, submittedAt])
+  @@index([bankAccountId])
+}
+
+// One row per bank account a seller gave (spec 6.1). The IBAN is encrypted; ibanLast4 is for display.
+model SellerBankAccount {
+  // Database rules, hand-written in 20261208120000_seller_kyc (see MIGRATIONS.md):
+  // - SellerBankAccount_userId_pending_key and SellerBankAccount_userId_approved_key: partial unique
+  //   indexes, at most one PENDING and at most one APPROVED row per user. Checked per statement, so the
+  //   row leaving APPROVED moves (to REPLACED) before the new one becomes APPROVED.
+  // Renaming or removing a BankAccountStatus value means dropping and recreating both by hand.
+  id            String               @id @default(cuid())
+  userId        String
+  status        BankAccountStatus    @default(PENDING)
+  // A name from the fixed list of Pakistani banks, or OTHER with the free text in bankNameOther.
+  bankName      String
+  bankNameOther String?
+  // The account holder's name as the bank has it; null once purged, like bankNameOther and ibanLast4.
+  accountTitle  String?
+  // v1:<iv>:<tag>:<ciphertext>; null once purged.
+  ibanEncrypted String?
+  ibanLast4     String?
+  submittedAt   DateTime             @default(now())
+  reviewedAt    DateTime?
+  reviewedById  String?
+  // KycRejectReason; the API allows only NAME_MISMATCH, IBAN_INVALID and OTHER for a bank decision.
+  rejectReason  KycRejectReason?
+  rejectNote    String?
+  retainUntil   DateTime?
+  user          User                 @relation("SellerBankAccounts", fields: [userId], references: [id], onDelete: Restrict)
+  reviewedBy    User?                @relation("BankReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  verifications SellerVerification[]
+
+  @@index([userId, submittedAt])
 }

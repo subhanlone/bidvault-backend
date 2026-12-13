@@ -11,7 +11,9 @@
  * having accepted wording they were never shown. Bump it whenever the terms text changes; accounts
  * keep the version they accepted.
  */
-export const SELLER_TERMS_VERSION = '2026-10';
+// 2026-12: the seller terms gained identity verification (seller KYC), and the 18+ confirmation
+// was dropped because the CNIC shows the seller's age.
+export const SELLER_TERMS_VERSION = '2026-12';
 
 /** Pakistan's provinces and territories, as the location form offers them. */
 export const SELLER_PROVINCES = [

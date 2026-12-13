@@ -29,6 +29,7 @@ const { takeViolations } = await import('../src/middleware/response-contract.js'
 const { signAccessToken } = await import('../src/utils/jwt.js');
 const { invalidateUserStatusCache } = await import('../src/services/user-status.service.js');
 const { SELLER_TERMS_VERSION } = await import('../src/config/seller.js');
+const { givenApprovedKyc } = await import('./helpers/kyc.js');
 const { anonymizeUser } = await import('../src/services/account.service.js');
 const { seedWorld, PASSWORD } = await import('./helpers/world.js');
 
@@ -59,7 +60,6 @@ afterAll(async () => {
 const enrolment = (overrides: Record<string, unknown> = {}) => ({
   acceptTerms: true,
   termsVersion: SELLER_TERMS_VERSION,
-  confirmAdult: true,
   city: 'Lahore',
   province: 'Punjab',
   ...overrides,
@@ -109,7 +109,8 @@ describe('POST /seller/enroll', () => {
     });
     expect(row.sellerSince).toBeInstanceOf(Date);
     expect(row.sellerTermsAcceptedAt).toBeInstanceOf(Date);
-    expect(row.ageConfirmedAt).toBeInstanceOf(Date);
+    // Seller KYC: the 18+ checkbox is gone (the CNIC shows the age), so nothing is recorded here.
+    expect(row.ageConfirmedAt).toBeNull();
   });
 
   it('takes effect on the very next request, with the same buyer token', async () => {
@@ -121,6 +122,8 @@ describe('POST /seller/enroll', () => {
     await enroll(me.token).expect(200);
 
     await request(app).get(api('/listings/limits')).set(bearer(me.token)).expect(200);
+    // Listing also needs an approved identity verification (seller KYC, tests/kyc-listing-gate.test.ts).
+    await givenApprovedKyc(me.id);
     const created = await request(app).post(api('/listings')).set(bearer(me.token)).send(listingBody());
     expect(created.status).toBe(201);
   });
@@ -167,7 +170,6 @@ describe('POST /seller/enroll', () => {
 
   it.each([
     ['terms not accepted', { acceptTerms: false }, 'acceptTerms'],
-    ['age not confirmed', { confirmAdult: false }, 'confirmAdult'],
     ['no city', { city: '' }, 'city'],
     ['no province', { province: undefined }, 'province'],
     ['an unknown province', { province: 'Atlantis' }, 'province'],

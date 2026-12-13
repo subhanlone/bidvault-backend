@@ -29,6 +29,7 @@ const { createApp } = await import('../src/app.js');
 const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { seedWorld } = await import('./helpers/world.js');
+const { SELLER_TERMS_VERSION } = await import('../src/config/seller.js');
 
 type World = Awaited<ReturnType<typeof seedWorld>>;
 type Role = 'BUYER' | 'SELLER' | 'ADMIN';
@@ -265,8 +266,33 @@ const OPERATIONS: Op[] = [
   { method: 'post', contractPath: '/seller/enroll', url: () => '/seller/enroll',
     allow: ['BUYER', 'SELLER'],
     body: () => ({
-      acceptTerms: true, termsVersion: '2026-10', confirmAdult: true, city: 'Lahore', province: 'Punjab',
+      acceptTerms: true, termsVersion: SELLER_TERMS_VERSION, city: 'Lahore', province: 'Punjab',
     }) },
+
+  // ---- seller KYC (behaviour is in tests/kyc-submit.test.ts) ---------------------------------
+  // Open to any non-admin: a paused seller is no longer a seller and must still be able to appeal.
+  { method: 'post', contractPath: '/seller/kyc/upload-signature', url: () => '/seller/kyc/upload-signature',
+    allow: ['BUYER', 'SELLER'], body: () => ({}) },
+  { method: 'get', contractPath: '/seller/kyc', url: () => '/seller/kyc', allow: ['BUYER', 'SELLER'] },
+  { method: 'post', contractPath: '/seller/kyc', url: () => '/seller/kyc', allow: ['BUYER', 'SELLER'], body: () => ({}) },
+  { method: 'get', contractPath: '/admin/seller-verifications', url: () => '/admin/seller-verifications', allow: ['ADMIN'] },
+  { method: 'post', contractPath: '/admin/seller-verifications/{id}/request-reverification',
+    url: () => '/admin/seller-verifications/placeholder-id/request-reverification', allow: ['ADMIN'],
+    body: () => ({ reason: 'CNIC_EXPIRED' }) },
+  { method: 'post', contractPath: '/seller/bank-account', url: () => '/seller/bank-account', allow: ['BUYER', 'SELLER'], body: () => ({}) },
+  { method: 'get', contractPath: '/admin/seller-bank-accounts', url: () => '/admin/seller-bank-accounts', allow: ['ADMIN'] },
+  { method: 'get', contractPath: '/admin/seller-bank-accounts/{id}', url: () => '/admin/seller-bank-accounts/placeholder-id',
+    allow: ['ADMIN'] },
+  { method: 'post', contractPath: '/admin/seller-bank-accounts/{id}/approve',
+    url: () => '/admin/seller-bank-accounts/placeholder-id/approve', allow: ['ADMIN'], body: () => ({}) },
+  { method: 'post', contractPath: '/admin/seller-bank-accounts/{id}/reject',
+    url: () => '/admin/seller-bank-accounts/placeholder-id/reject', allow: ['ADMIN'], body: () => ({ reason: 'NAME_MISMATCH' }) },
+  { method: 'get', contractPath: '/admin/seller-verifications/{id}', url: () => '/admin/seller-verifications/placeholder-id',
+    allow: ['ADMIN'] },
+  { method: 'post', contractPath: '/admin/seller-verifications/{id}/approve',
+    url: () => '/admin/seller-verifications/placeholder-id/approve', allow: ['ADMIN'], body: () => ({}) },
+  { method: 'post', contractPath: '/admin/seller-verifications/{id}/reject',
+    url: () => '/admin/seller-verifications/placeholder-id/reject', allow: ['ADMIN'], body: () => ({ reason: 'IMAGE_UNCLEAR' }) },
 
   // ---- settings --------------------------------------------------------------------------
   { method: 'get', contractPath: '/settings', url: () => '/settings', allow: ['ADMIN'] },

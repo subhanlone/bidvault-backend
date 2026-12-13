@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { Prisma, TransactionStatus } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import { hashPassword } from '../utils/password.js';
+import { endKycForUser } from './kyc-retention.service.js';
 
 /**
  * Anonymise-in-place, not DELETE (BV-018).
@@ -133,6 +134,9 @@ export async function anonymizeUser(userId: string, tx?: Prisma.TransactionClien
       where: { userId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+    // Seller KYC (spec 6.8): the identity records end with the account and are kept five years.
+    // After the user-row update above, so the user row is locked first (the KYC lock order).
+    await endKycForUser(db, userId, new Date());
   };
 
   if (tx) await write(tx);
