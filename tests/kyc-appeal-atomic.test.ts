@@ -80,10 +80,9 @@ describe('approving an appeal is one transaction', () => {
 
     const res = await request(app).post(api(`/admin/seller-verifications/${appeal.id}/approve`)).set(auth(w.admin.token)).send({});
     expect(res.status).toBe(500);
-    // errorHandler answers this 500 after Express has left the admin router, so req.baseUrl is empty
-    // and the contract middleware records the route without its /admin prefix as undocumented. A
-    // known quirk of response-contract.ts (500s are not in the contract), not a defect of this route.
-    expect(takeViolations()).toEqual(['POST /seller-verifications/{id}/approve is served but openapi.json does not document it']);
+    // errorHandler answers this 500 after Express has left the admin router; the contract still
+    // knows the operation (contractMount) and a 500 is not in the contract, so nothing is recorded.
+    expect(takeViolations()).toEqual([]);
 
     expect((await prisma.sellerVerification.findUniqueOrThrow({ where: { id: appeal.id } })).status).toBe('PENDING');
     expect((await prisma.sellerVerification.findUniqueOrThrow({ where: { id: earlier.id } })).status).toBe('APPROVED');

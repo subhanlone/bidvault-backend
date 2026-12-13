@@ -70,15 +70,18 @@ export function responseSchemaFor(
  * calls res.json. Mirrors the normalisation in scripts/verify-routes.ts — Express writes
  * `:param` where the contract writes `{param}`, and the /api/v1 base lives in `servers`.
  */
-function operationKey(req: Request): string | null {
+function operationKey(req: Request, res: Response): string | null {
   // Express's own `Request.route` is typed `any`, and intersecting `Request` with a narrower
   // `route` shape doesn't help -- TypeScript collapses `any & T` back to `any`. Reinterpreting
   // as a fresh, unrelated type (via `unknown`) is what actually gets a checked type here.
   const routePath = (req as unknown as { route?: { path?: string } }).route?.path;
   if (!routePath) return null;
 
+  // Inside the router, baseUrl is the prefix; once errorHandler answers outside it, it is empty and
+  // the prefix contractMount kept is the one the route belongs to.
+  const base = req.baseUrl || (typeof res.locals[MOUNT_PREFIX] === 'string' ? res.locals[MOUNT_PREFIX] : '');
   const path =
-    `${req.baseUrl}${routePath}`
+    `${base}${routePath}`
       .replace(/^\/api\/v1/, '')
       .replace(/:([A-Za-z0-9_]+)/g, '{$1}')
       .replace(/\/$/, '') || '/';
@@ -133,7 +136,7 @@ export function violationCount(): number {
 }
 
 function check(req: Request, res: Response, body: unknown): void {
-  const key = operationKey(req);
+  const key = operationKey(req, res);
   // No route matched: the 404 handler answering, which the contract does not describe.
   if (!key) return;
 
@@ -164,6 +167,24 @@ function check(req: Request, res: Response, body: unknown): void {
     .map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`)
     .join('; ');
   violation(`${key} ${status}`, `${key} ${status} does not match its schema — ${issues}`);
+}
+
+/** Where contractMount keeps the prefix of the router a request entered. */
+const MOUNT_PREFIX = 'contractMountPrefix';
+
+/**
+ * Remembers the prefix a module router is mounted at (`app.use(prefix, contractMount, router)`).
+ *
+ * Express resets `req.baseUrl` when a request leaves a router, but keeps `req.route`. So when a
+ * handler throws and errorHandler answers at app level, `baseUrl` is empty and the operation would
+ * be read as the route path alone (`POST /seller-verifications/{id}/approve` instead of
+ * `POST /admin/...`): an operation the contract does not have, recorded as a false "served but not
+ * documented" violation and counted in GET /health. Inside a mounted middleware `req.baseUrl` is
+ * the mount prefix, so it is kept here for operationKey. No router is mounted inside another.
+ */
+export function contractMount(req: Request, res: Response, next: NextFunction): void {
+  res.locals[MOUNT_PREFIX] = req.baseUrl;
+  next();
 }
 
 export function responseContract() {

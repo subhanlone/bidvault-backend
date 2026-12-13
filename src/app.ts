@@ -22,7 +22,7 @@ import aiRoutes from './modules/ai/ai.routes.js';
 import { env, clientOrigins } from './config/env.js';
 import { maintenanceGuard } from './middleware/maintenance.js';
 import { errorHandler, notFound } from './middleware/error-handler.js';
-import { responseContract, violationCount } from './middleware/response-contract.js';
+import { contractMount, responseContract, violationCount } from './middleware/response-contract.js';
 import { ok, fail } from './utils/response.js';
 import { asyncHandler } from './utils/async-handler.js';
 import { prisma } from './db/prisma.js';
@@ -200,7 +200,8 @@ export function createApp() {
     });
   }));
 
-  for (const [prefix, router] of routeMounts) app.use(prefix, router);
+  // contractMount keeps each router's prefix for the response contract (see response-contract.ts).
+  for (const [prefix, router] of routeMounts) app.use(prefix, contractMount, router);
 
   app.use(notFound);
   app.use(errorHandler);
