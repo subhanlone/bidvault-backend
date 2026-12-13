@@ -64,6 +64,11 @@ export const KYC_RETENTION_YEARS = 5;
 /** An uploaded KYC image not attached to a submission after this long is deleted as an orphan. */
 export const KYC_ORPHAN_AGE_MS = 24 * 60 * 60 * 1000;
 
+/** The worker's KYC sweep (the five-year purge and the orphan uploads) runs once a day... */
+export const KYC_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** ...and once a minute after the worker starts, so a redeploy does not push it back a day. */
+export const KYC_SWEEP_FIRST_RUN_MS = 60 * 1000;
+
 /** The Cloudinary folder KYC images live in for one KYC_ENV. */
 export function kycFolder(env: KycEnv): string {
   return `bidvault/kyc/${env}`;
