@@ -11385,7 +11385,10 @@
                 "type": "string"
               },
               "accountTitle": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "iban": {
                 "type": [
@@ -11561,10 +11564,16 @@
             "type": "string"
           },
           "accountTitle": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "ibanLast4": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -11653,7 +11662,10 @@
             "type": "string"
           },
           "accountTitle": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "iban": {
             "type": [
@@ -11816,10 +11828,16 @@
             "type": "string"
           },
           "accountTitle": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "ibanLast4": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/BankAccountStatus"

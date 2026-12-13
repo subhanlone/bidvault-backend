@@ -128,7 +128,8 @@ export interface KycDetail {
   cnicNumber: string | null;
   cnicFrontUrl: string | null;
   cnicBackUrl: string | null;
-  bank: { bankName: string; accountTitle: string; iban: string | null };
+  /** accountTitle and iban are null once the row is purged (spec 6.8). */
+  bank: { bankName: string; accountTitle: string | null; iban: string | null };
   /** The name on the BidVault account, to compare with the CNIC photo and the account title. */
   accountName: string;
   paused: boolean;
@@ -514,8 +515,9 @@ export interface BankChangeQueueItem {
   email: string;
   submittedAt: string;
   bankName: string;
-  accountTitle: string;
-  ibanLast4: string;
+  /** Null only once the row is purged, five years after the account ended (spec 6.8). */
+  accountTitle: string | null;
+  ibanLast4: string | null;
 }
 
 /** The bank changes in one status, oldest first; searches the seller's name and email. */
@@ -579,7 +581,8 @@ export async function listBankChanges(q: {
 
 interface BankAccountView {
   bankName: string;
-  accountTitle: string;
+  /** Null once the row is purged. */
+  accountTitle: string | null;
   /** Null once the row was rejected or purged. */
   iban: string | null;
 }
@@ -615,7 +618,7 @@ export async function getBankChangeDetail(id: string, adminId: string): Promise<
     data: { actorUserId: adminId, action: 'SELLER_BANK_VIEWED', entityType: 'SellerBankAccount', entityId: row.id },
   });
 
-  const view = (r: { bankName: string; bankNameOther: string | null; accountTitle: string; ibanEncrypted: string | null }): BankAccountView => ({
+  const view = (r: { bankName: string; bankNameOther: string | null; accountTitle: string | null; ibanEncrypted: string | null }): BankAccountView => ({
     bankName: shownBankName(r),
     accountTitle: r.accountTitle,
     iban: decrypt(r.ibanEncrypted),

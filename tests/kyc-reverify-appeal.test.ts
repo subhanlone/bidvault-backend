@@ -266,6 +266,25 @@ describe('a paused seller appeals', () => {
     expect(await prisma.notification.count({ where: { userId: s.id, type: 'SELLER_APPEAL_APPROVED' } })).toBe(0);
   });
 
+  it('restored through B5 after a rejected appeal: the seller page shows APPROVED, as the listing gate does', async () => {
+    const s = await freshVerifiedSeller();
+    const id = await pausedWithAppeal(s);
+    expect((await reject(id, { reason: 'CNIC_EXPIRED' })).status).toBe(200);
+    expect((await restore(s.id)).status).toBe(200);
+
+    expect(await kycStatus(s.token)).toMatchObject({ state: 'APPROVED', rejectReason: null, kind: 'FIRST' });
+    expect((await list(s.token)).status).toBe(201);
+  });
+
+  it('restored through B5 while an appeal waits: the seller page shows APPROVED, not PENDING', async () => {
+    const s = await freshVerifiedSeller();
+    await pausedWithAppeal(s);
+    expect((await restore(s.id)).status).toBe(200);
+
+    expect(await kycStatus(s.token)).toMatchObject({ state: 'APPROVED', appealPending: false });
+    expect((await list(s.token)).status).toBe(201);
+  });
+
   it('rejected: the seller stays paused and sees the reason', async () => {
     const s = await freshVerifiedSeller();
     const id = await pausedWithAppeal(s);

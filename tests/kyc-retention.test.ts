@@ -175,8 +175,8 @@ describe('the five-year purge', () => {
   async function endedRow(userId: string, retainUntil: Date) {
     const bank = await prisma.sellerBankAccount.create({
       data: {
-        userId, status: 'ENDED', bankName: 'Meezan Bank Limited', accountTitle: 'X',
-        ibanEncrypted: encryptKyc('PK36SCBL0000001123456702'), ibanLast4: '6702', retainUntil,
+        userId, status: 'ENDED', bankName: 'OTHER', bankNameOther: 'A Small Local Bank', accountTitle: 'Legal Name Of Seller',
+        ibanEncrypted: encryptKyc('PK36SCBL0000001123456702'), ibanLast4: '6702', rejectNote: 'Title has a typo.', retainUntil,
       },
     });
     return prisma.sellerVerification.create({
@@ -185,11 +185,12 @@ describe('the five-year purge', () => {
         cnicFingerprint: cnicFingerprint(cnicFor(4)),
         cnicFrontPublicId: `bidvault/kyc/test/kyc-${userId}-due-front`, cnicBackPublicId: `bidvault/kyc/test/kyc-${userId}-due-back`,
         bankAccountId: bank.id, retainUntil, reviewedAt: new Date('2020-01-01T00:00:00Z'),
+        rejectReason: 'OTHER', rejectNote: 'The seller wrote their name as Legal Name.', reverifyReason: 'OTHER', reverifyNote: 'Send the new card.',
       },
     });
   }
 
-  it('clears the numbers, photo ids and fingerprint of rows past their date, keeping status and dates', async () => {
+  it('clears every personal field of rows past their date, keeping status and dates only', async () => {
     const now = new Date();
     const due = await endedRow(w.buyer.id, new Date(now.getTime() - HOUR));
     const notDue = await endedRow(w.otherSeller.id, new Date(now.getTime() + HOUR));
@@ -198,11 +199,14 @@ describe('the five-year purge', () => {
 
     const purged = await prisma.sellerVerification.findUniqueOrThrow({ where: { id: due.id }, include: { bankAccount: true } });
     expect(purged).toMatchObject({
-      status: 'ENDED', cnicEncrypted: null, cnicFingerprint: null, cnicFrontPublicId: null, cnicBackPublicId: null, cnicLast4: '0004',
+      status: 'ENDED', cnicEncrypted: null, cnicFingerprint: null, cnicFrontPublicId: null, cnicBackPublicId: null, cnicLast4: null,
+      rejectReason: 'OTHER', rejectNote: null, reverifyReason: 'OTHER', reverifyNote: null,
     });
     expect(purged.reviewedAt).toEqual(due.reviewedAt);
     expect(purged.submittedAt).toEqual(due.submittedAt);
-    expect(purged.bankAccount).toMatchObject({ status: 'ENDED', ibanEncrypted: null, ibanLast4: '6702' });
+    expect(purged.bankAccount).toMatchObject({
+      status: 'ENDED', bankName: 'OTHER', bankNameOther: null, accountTitle: null, ibanEncrypted: null, ibanLast4: null, rejectNote: null,
+    });
     expect(vi.mocked(storage.deleteKycImages)).toHaveBeenCalledWith([due.cnicFrontPublicId, due.cnicBackPublicId]);
 
     const untouched = await prisma.sellerVerification.findUniqueOrThrow({ where: { id: notDue.id }, include: { bankAccount: true } });
@@ -252,6 +256,20 @@ describe('the orphan sweep', () => {
 
     expect(await sweepOrphanKycUploads(now)).toBe(1);
     expect(vi.mocked(storage.deleteKycImages).mock.calls.flat(2)).toEqual([`${folder}/kyc-x-abandoned`]);
+  });
+
+  it('copes with a folder far larger than one query can name (every photo ever kept stays in the listing)', async () => {
+    const now = new Date();
+    const folder = 'bidvault/kyc/test';
+    const approved = await prisma.sellerVerification.findFirstOrThrow({ where: { userId: w.seller.id, status: 'APPROVED' } });
+    const many = Array.from({ length: 40_000 }, (_, i) => ({ publicId: `${folder}/kyc-bulk-${i}`, createdAt: new Date(now.getTime() - 2 * KYC_ORPHAN_AGE_MS) }));
+    vi.mocked(storage.listKycUploads).mockResolvedValue([
+      ...many,
+      { publicId: approved.cnicFrontPublicId!, createdAt: new Date(now.getTime() - 2 * KYC_ORPHAN_AGE_MS) },
+    ]);
+
+    expect(await sweepOrphanKycUploads(now)).toBe(40_000);
+    expect(vi.mocked(storage.deleteKycImages).mock.calls.flat(2)).not.toContain(approved.cnicFrontPublicId);
   });
 
   it('with nothing to sweep, deletes nothing', async () => {

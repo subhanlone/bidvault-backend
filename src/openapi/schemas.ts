@@ -827,8 +827,9 @@ export const KycUploadSignatureDto = z
 export const SellerBankAccountSummaryDto = z
   .object({
     bankName: z.string(),
-    accountTitle: z.string(),
-    ibanLast4: z.string(),
+    // Null only once the row is purged, five years after the account ended (spec 6.8).
+    accountTitle: z.string().nullable(),
+    ibanLast4: z.string().nullable(),
     status: BankAccountStatus,
   })
   .meta({ id: 'SellerBankAccountSummary' });
@@ -896,7 +897,7 @@ export const KycDetailDto = z
     cnicNumber: z.string().nullable(),
     cnicFrontUrl: z.string().nullable(),
     cnicBackUrl: z.string().nullable(),
-    bank: z.object({ bankName: z.string(), accountTitle: z.string(), iban: z.string().nullable() }),
+    bank: z.object({ bankName: z.string(), accountTitle: z.string().nullable(), iban: z.string().nullable() }),
     accountName: z.string(),
     paused: z.boolean(),
     pauseReason: z.string().nullable(),
@@ -916,15 +917,15 @@ export const BankChangeQueueItemDto = z
     email: z.string(),
     submittedAt: z.string(),
     bankName: z.string(),
-    accountTitle: z.string(),
-    ibanLast4: z.string(),
+    accountTitle: z.string().nullable(),
+    ibanLast4: z.string().nullable(),
   })
   .meta({ id: 'BankChangeQueueItem' });
 
 export const PaginatedBankChangesDto = paginated('PaginatedBankChanges', BankChangeQueueItemDto);
 
 const BankAccountViewDto = z
-  .object({ bankName: z.string(), accountTitle: z.string(), iban: z.string().nullable() })
+  .object({ bankName: z.string(), accountTitle: z.string().nullable(), iban: z.string().nullable() })
   .meta({ id: 'BankAccountView' });
 
 /**

@@ -21,6 +21,19 @@ import { deleteKycImages, listKycUploads } from './kyc-storage.service.js';
 const DELETE_CHUNK = 20;
 /** The most rows of each table one purge run looks at; the next day's run takes the rest. */
 const PURGE_BATCH = 500;
+/**
+ * How many public ids one "is this photo referenced?" query names. Each id is bound twice (front and
+ * back column), and PostgreSQL refuses more than 32,767 bind variables in one statement.
+ */
+const REFERENCE_CHUNK = 5_000;
+/** A bank row past its date still holds something personal while any of these is set (spec 6.8). */
+const BANK_PERSONAL_FIELDS_LEFT: Prisma.SellerBankAccountWhereInput[] = [
+  { ibanEncrypted: { not: null } },
+  { ibanLast4: { not: null } },
+  { accountTitle: { not: null } },
+  { bankNameOther: { not: null } },
+  { rejectNote: { not: null } },
+];
 
 function retainUntilFrom(now: Date): Date {
   const until = new Date(now);
@@ -51,7 +64,9 @@ function errorName(error: unknown): string {
 }
 
 /**
- * Clears everything identifying from the rows past their `retainUntil`, and returns how many rows
+ * Clears everything personal from the rows past their `retainUntil` (numbers, last four digits,
+ * photo ids, fingerprint, account title and the admin's free-text notes; status, reasons and dates
+ * stay, spec 6.8), and returns how many rows
  * (verifications and bank accounts together) it cleared. A verification's photos are deleted
  * first; if that fails the row is left exactly as it is, so the next run tries again.
  */
@@ -66,6 +81,9 @@ export async function purgeExpiredKyc(now: Date): Promise<number> {
         { cnicFingerprint: { not: null } },
         { cnicFrontPublicId: { not: null } },
         { cnicBackPublicId: { not: null } },
+        { cnicLast4: { not: null } },
+        { rejectNote: { not: null } },
+        { reverifyNote: { not: null } },
       ],
     },
     select: { id: true, cnicFrontPublicId: true, cnicBackPublicId: true },
@@ -84,21 +102,24 @@ export async function purgeExpiredKyc(now: Date): Promise<number> {
     }
     await prisma.sellerVerification.update({
       where: { id: row.id },
-      data: { cnicEncrypted: null, cnicFingerprint: null, cnicFrontPublicId: null, cnicBackPublicId: null },
+      data: {
+        cnicEncrypted: null, cnicFingerprint: null, cnicFrontPublicId: null, cnicBackPublicId: null,
+        cnicLast4: null, rejectNote: null, reverifyNote: null,
+      },
     });
     purged += 1;
   }
 
   const banks = await prisma.sellerBankAccount.findMany({
-    where: { retainUntil: { lt: now }, ibanEncrypted: { not: null } },
+    where: { retainUntil: { lt: now }, OR: BANK_PERSONAL_FIELDS_LEFT },
     select: { id: true },
     orderBy: { id: 'asc' },
     take: PURGE_BATCH,
   });
   if (banks.length > 0) {
     const cleared = await prisma.sellerBankAccount.updateMany({
-      where: { id: { in: banks.map((b) => b.id) }, ibanEncrypted: { not: null } },
-      data: { ibanEncrypted: null },
+      where: { id: { in: banks.map((b) => b.id) }, OR: BANK_PERSONAL_FIELDS_LEFT },
+      data: { ibanEncrypted: null, ibanLast4: null, accountTitle: null, bankNameOther: null, rejectNote: null },
     });
     purged += cleared.count;
   }
@@ -117,11 +138,18 @@ export async function sweepOrphanKycUploads(now: Date): Promise<number> {
     .map((upload) => upload.publicId);
   if (old.length === 0) return 0;
 
-  const referenced = await prisma.sellerVerification.findMany({
-    where: { OR: [{ cnicFrontPublicId: { in: old } }, { cnicBackPublicId: { in: old } }] },
-    select: { cnicFrontPublicId: true, cnicBackPublicId: true },
-  });
-  const kept = new Set(referenced.flatMap((r) => [r.cnicFrontPublicId, r.cnicBackPublicId]));
+  const kept = new Set<string | null>();
+  for (let i = 0; i < old.length; i += REFERENCE_CHUNK) {
+    const chunk = old.slice(i, i + REFERENCE_CHUNK);
+    const referenced = await prisma.sellerVerification.findMany({
+      where: { OR: [{ cnicFrontPublicId: { in: chunk } }, { cnicBackPublicId: { in: chunk } }] },
+      select: { cnicFrontPublicId: true, cnicBackPublicId: true },
+    });
+    for (const r of referenced) {
+      kept.add(r.cnicFrontPublicId);
+      kept.add(r.cnicBackPublicId);
+    }
+  }
   const orphans = old.filter((publicId) => !kept.has(publicId));
 
   let deleted = 0;

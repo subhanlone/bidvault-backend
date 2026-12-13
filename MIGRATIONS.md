@@ -101,6 +101,10 @@ hand-written in that migration, and `prisma migrate diff` (the CI drift gate) ne
   an enum as `<Enum>_new` and converts the column with `USING`, which fails while an index or the
   constraint names the old type. Drop the exclusion constraint and the partial indexes first, change
   the enum, then create them again with the same names and conditions.
+- **`20261213120000_kyc_purge_personal_fields`** makes `SellerVerification.cnicLast4`,
+  `SellerBankAccount.accountTitle` and `SellerBankAccount.ibanLast4` nullable, so the five-year purge
+  can clear them along with the numbers, photos, notes and fingerprint, keeping only status, reasons
+  and dates (spec 6.8). On a live row they are always set; only a purged row has them null.
 
 ## Accepted limits
 

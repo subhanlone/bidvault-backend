@@ -864,7 +864,8 @@ model SellerVerification {
   cnicEncrypted         String?
   // HMAC-SHA256 of the normalised CNIC, hex; null once purged. Used only for the one-CNIC rule.
   cnicFingerprint       String?
-  cnicLast4             String
+  // The last four digits, for display; null once purged (spec 6.8: status and dates only).
+  cnicLast4             String?
   // Cloudinary public ids, never URLs; null once the images are deleted.
   cnicFrontPublicId     String?
   cnicBackPublicId      String?
@@ -901,10 +902,11 @@ model SellerBankAccount {
   // A name from the fixed list of Pakistani banks, or OTHER with the free text in bankNameOther.
   bankName      String
   bankNameOther String?
-  accountTitle  String
+  // The account holder's name as the bank has it; null once purged, like bankNameOther and ibanLast4.
+  accountTitle  String?
   // v1:<iv>:<tag>:<ciphertext>; null once purged.
   ibanEncrypted String?
-  ibanLast4     String
+  ibanLast4     String?
   submittedAt   DateTime             @default(now())
   reviewedAt    DateTime?
   reviewedById  String?

@@ -24,8 +24,9 @@ export type KycState = 'NOT_SUBMITTED' | 'PENDING' | 'REJECTED' | 'APPROVED' | '
 
 export interface SellerBankAccountSummary {
   bankName: string;
-  accountTitle: string;
-  ibanLast4: string;
+  /** Null only once the row is purged, five years after the account ended (spec 6.8). */
+  accountTitle: string | null;
+  ibanLast4: string | null;
   status: BankAccountStatus;
 }
 
@@ -85,7 +86,7 @@ const ONE_HOLDER_CONSTRAINT = 'SellerVerification_cnic_one_holder';
 
 const BANK_CHANGE_REPLACED_NOTE = 'Replaced by your new verification';
 
-function summary(row: { bankName: string; bankNameOther: string | null; accountTitle: string; ibanLast4: string; status: BankAccountStatus }): SellerBankAccountSummary {
+function summary(row: { bankName: string; bankNameOther: string | null; accountTitle: string | null; ibanLast4: string | null; status: BankAccountStatus }): SellerBankAccountSummary {
   return {
     bankName: row.bankName === 'OTHER' && row.bankNameOther ? row.bankNameOther : row.bankName,
     accountTitle: row.accountTitle,
@@ -139,9 +140,14 @@ export async function getKycStatus(userId: string): Promise<KycStatusDto> {
   ]);
 
   const paused = Boolean(user?.sellerRevokedAt);
-  const latest = rows[0];
   const pending = rows.find((r) => r.status === 'PENDING');
   const reverify = rows.find((r) => r.status === 'REVERIFY_REQUIRED');
+  const approved = rows.find((r) => r.status === 'APPROVED');
+  // The row the seller page describes: normally the newest. But a seller who is not paused and
+  // holds an APPROVED row can list (the gate checks exactly that), so a newer appeal row, left
+  // waiting or rejected when an admin restored selling through B5 instead, must not make the
+  // page say "rejected" or "under review" while the server refuses a new submission.
+  const latest = !paused && !reverify && approved ? approved : rows[0];
 
   let state: KycState;
   if (reverify) state = 'REVERIFY_REQUIRED';
