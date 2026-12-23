@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Prisma, RefundReason, TransactionStatus } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import { getPlatformSettings } from './settings.service.js';
+import { returnAppliedDeposit } from './deposit-outcome.service.js';
 import { noteStandingChange, sellerStanding } from './seller-limit.service.js';
 import {
   dispatchEmail,
@@ -406,6 +407,11 @@ export async function resolveDispute(
         select: PRESENTABLE_SELECT,
       });
       await noteStandingChange(tx, sale.sellerId, standingBefore);
+      await returnAppliedDeposit(
+        tx,
+        { auctionId: dispute.transaction.auctionId, winnerId: sale.winnerId, title: dispute.transaction.auction.title },
+        new Date(),
+      );
       refunds = refundViews(written);
       refundedSale = written;
     }
@@ -696,6 +702,7 @@ export async function refundLockedSale(
     data: refundRecordData(reason, actor, new Date()),
     select: {
       ...PRESENTABLE_SELECT,
+      auctionId: true,
       winnerId: true,
       sellerId: true,
       auction: { select: { title: true } },
@@ -720,6 +727,7 @@ export async function refundLockedSale(
   // money went, why, who, when and the references for the buyer; never the buyer's account for
   // the seller.
   const title = sale.auction.title;
+  await returnAppliedDeposit(tx, { auctionId: sale.auctionId, winnerId: sale.winnerId, title }, new Date());
   const { buyerRefund, sellerRefund } = refundViews(sale);
   const sellerNotice: Prisma.NotificationCreateManyInput = {
     userId: sale.sellerId,

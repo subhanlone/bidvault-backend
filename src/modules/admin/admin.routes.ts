@@ -31,6 +31,7 @@ import {
   shipByAtOf,
   REVENUE_STATUSES,
 } from '../../services/fulfillment.service.js';
+import { returnAppliedDeposit } from '../../services/deposit-outcome.service.js';
 import { listStuckReturns, markReturnDone, retryReturn, type AdminReturnResult } from '../../services/deposit-return.service.js';
 import { getPlatformSettings } from '../../services/settings.service.js';
 import {
@@ -268,10 +269,12 @@ router.post(
       if (!row) return { kind: 'not-found' as const };
       if (row.status !== 'PENDING') return { kind: 'not-pending' as const };
 
-      await tx.auctionTransaction.update({
+      const { auctionId, winnerId, auction } = await tx.auctionTransaction.update({
         where: { id: row.id },
         data: { status: 'VOIDED', lastPaymentError: null },
+        select: { auctionId: true, winnerId: true, auction: { select: { title: true } } },
       });
+      await returnAppliedDeposit(tx, { auctionId, winnerId, title: auction.title }, new Date());
 
       await tx.auditLog.create({
         data: {
