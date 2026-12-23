@@ -477,7 +477,14 @@ const documentInput = {
     // DEPOSIT_RETURNING, DEPOSIT_RETURNED, DEPOSIT_FORFEITED and DEPOSIT_NEEDS_ADMIN (an open set).
     // Behaviour: on an auction with a depositAmount, POST /auctions/{auctionId}/bids answers 403 with
     // code deposit-required until it is paid. No auction has one while Safepay is not configured.
-    version: '14.5.0',
+    //
+    // 14.6.0, 2026-12-24, minor (additive): what becomes of a deposit. New, for admins: GET
+    // /admin/deposit-returns, POST /admin/deposit-returns/{paymentId}/retry and .../mark-done.
+    // WonTransaction and Invoice gain required depositApplied and amountDue; Earnings entries gain
+    // required kind (LedgerEntryKind) and platformShare (all informational for oasdiff).
+    // RefundSummary gains an optional depositAmount; its amount is still the total. Behaviour: paying
+    // for a sale whose item was removed now says so (409, as before) also after the removal voided it.
+    version: '14.6.0',
     description:
       'Auction platform API. Generated from the Zod schemas the server actually validates ' +
       'and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\n' +

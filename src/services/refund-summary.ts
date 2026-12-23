@@ -1,4 +1,5 @@
 import type { AuctionTransaction, PaymentMethod, RefundReason, RefundedBy } from '@prisma/client';
+import { depositRefundWay, type ReturningDeposit } from './deposit-texts.js';
 
 /**
  * How a sale was paid and how it was refunded, worded for the person asking. Every reader (the
@@ -16,7 +17,7 @@ export type Viewer = 'buyer' | 'seller' | 'admin';
 
 export type PresentableSale = Pick<
   AuctionTransaction,
-  | 'status' | 'finalAmount' | 'paymentReference' | 'paymentMethod' | 'paymentAccountHint' | 'bankTransferReference'
+  | 'status' | 'finalAmount' | 'depositApplied' | 'paymentReference' | 'paymentMethod' | 'paymentAccountHint' | 'bankTransferReference'
   | 'refundedAt' | 'refundReference' | 'refundReason' | 'refundedBy' | 'refundNote'
 >;
 
@@ -63,7 +64,10 @@ export type PaymentInfoView = {
 };
 
 export type RefundSummaryView = {
+  /** Everything that goes back, the deposit included. */
   amount: number;
+  /** The part of it that is the buyer's deposit. It goes back through Safepay, not to `paidTo`. */
+  depositAmount?: number;
   reason?: RefundReason;
   reasonText?: string;
   refundedBy?: RefundedBy;
@@ -101,6 +105,7 @@ export function paymentInfo(sale: PresentableSale, viewer: Viewer): PaymentInfoV
 export function refundSummary(sale: PresentableSale, viewer: Viewer): RefundSummaryView | undefined {
   if (sale.status !== 'REFUNDED') return undefined;
   const view: RefundSummaryView = { amount: sale.finalAmount };
+  if (sale.depositApplied > 0) view.depositAmount = sale.depositApplied;
 
   if (sale.refundReason) {
     view.reason = sale.refundReason;
@@ -139,25 +144,29 @@ export function refundDateText(iso: string): string {
 }
 
 /** A sentence ends with one full stop, whatever the person who wrote the note typed. */
-const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+export const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 const pkr = (amount: number) => `PKR ${amount.toLocaleString()}`;
 
-/** The buyer's in-app notice: how much, where it went, why, the references and when it lands. */
-export function buyerRefundMessage(title: string, v: RefundSummaryView): string {
+/**
+ * The buyer's in-app notice: how much, where it went, why, the references and when it lands. A deposit
+ * goes back another way than the rest, so it has its own sentence and is not in the first sum.
+ */
+export function buyerRefundMessage(title: string, v: RefundSummaryView, deposit: ReturningDeposit | null): string {
   // "Back to: …" reads right for every method ("Back to: Card", "Back to: Bank transfer (ref …)"),
   // where "to your <method>" did not.
-  const parts = [`Refunded ${pkr(v.amount)} for "${title}".`];
+  const parts = [`Refunded ${pkr(v.amount - (deposit?.amount ?? 0))} for "${title}".`];
   if (v.paidTo) parts.push(`Back to: ${v.paidTo}.`);
   if (v.reasonText) parts.push(`Why: ${sentence(v.reasonText)}`);
   if (v.note) parts.push(`Note: ${sentence(v.note)}`);
   if (v.refundReference) parts.push(`Refund ref ${v.refundReference}${v.paymentReference ? ` (payment ${v.paymentReference})` : ''}.`);
   if (v.expectedArrival) parts.push(sentence(v.expectedArrival));
+  if (deposit) parts.push(`Your deposit of ${pkr(deposit.amount)} goes back ${depositRefundWay(deposit.cardHint)}.`);
   return parts.join(' ');
 }
 
 /** The seller's in-app notice: how much, why, who decided and when; never where the money went. */
 export function sellerRefundMessage(title: string, v: RefundSummaryView): string {
-  const parts = [`The buyer of "${title}" was refunded ${pkr(v.amount)}.`];
+  const parts = [`The buyer of "${title}" was refunded ${pkr(v.amount)}${v.depositAmount ? `, their ${pkr(v.depositAmount)} deposit included` : ''}.`];
   if (v.reasonText) parts.push(`Why: ${sentence(v.reasonText)}`);
   if (v.note) parts.push(`Note: ${sentence(v.note)}`);
   if (v.refundedBy) parts.push(`Decided by ${DECIDED_BY[v.refundedBy]}${v.refundedAt ? ` on ${refundDateText(v.refundedAt)}` : ''}.`);

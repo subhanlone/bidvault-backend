@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BidVault API",
-    "version": "14.5.0",
+    "version": "14.6.0",
     "description": "Auction platform API. Generated from the Zod schemas the server actually validates and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\nEvery route is rate limited to 300 requests per minute per client address and answers 429 with the standard `RateLimit` headers (draft-8) once that is exceeded. Routes that carry a tighter limit of their own declare 429 individually.\n\nEvery response, errors included, carries `Cache-Control: no-store`: what this API returns is about the signed-in caller (and the sign-in routes return the tokens themselves), so it is not meant to be stored by any cache."
   },
   "servers": [
@@ -11675,6 +11675,11 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "depositAmount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "reason": {
             "$ref": "#/components/schemas/RefundReason"
           },
@@ -13220,6 +13225,16 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "depositApplied": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "amountDue": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "status": {
             "$ref": "#/components/schemas/TransactionStatus"
           },
@@ -13288,6 +13303,8 @@
           "auctionImageUrl",
           "sellerName",
           "finalAmount",
+          "depositApplied",
+          "amountDue",
           "status",
           "createdAt",
           "reviewed"
@@ -13491,7 +13508,15 @@
                 "auctionTitle": {
                   "type": "string"
                 },
+                "kind": {
+                  "$ref": "#/components/schemas/LedgerEntryKind"
+                },
                 "amount": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "platformShare": {
                   "type": "integer",
                   "minimum": -9007199254740991,
                   "maximum": 9007199254740991
@@ -13505,7 +13530,9 @@
               "required": [
                 "transactionId",
                 "auctionTitle",
+                "kind",
                 "amount",
+                "platformShare",
                 "createdAt"
               ],
               "additionalProperties": false
@@ -13517,6 +13544,13 @@
           "entries"
         ],
         "additionalProperties": false
+      },
+      "LedgerEntryKind": {
+        "type": "string",
+        "enum": [
+          "SALE",
+          "FORFEITED_DEPOSIT"
+        ]
       },
       "Invoice": {
         "type": "object",
@@ -13549,6 +13583,16 @@
             "type": "string"
           },
           "amount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "depositApplied": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "amountDue": {
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
@@ -13611,6 +13655,8 @@
           "sellerName",
           "sellerEmail",
           "amount",
+          "depositApplied",
+          "amountDue",
           "status",
           "createdAt"
         ],

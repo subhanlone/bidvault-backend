@@ -3,6 +3,7 @@ import { clientOrigins } from '../config/env.js';
 import { safepayConfig } from '../config/safepay.js';
 import { prisma } from '../db/prisma.js';
 import { notAnonymized } from './account.service.js';
+import { depositOnItsWay, pkr, wayBack } from './deposit-texts.js';
 import {
   createCheckoutUrl, createTracker, fetchTracker, SafepayRefusedError, SafepayTrackerMissingError, SafepayUnavailableError, toPaisa,
   type TrackerView,
@@ -29,14 +30,6 @@ const RECHECK_CLOSED_FOR_MS = 24 * 60 * 60 * 1000;
 const RECHECK_CLOSED_EVERY_MS = 60 * 60 * 1000;
 
 const SWEEP_BATCH = 50;
-
-export const pkr = (n: number) => `PKR ${n.toLocaleString('en-US')}`;
-
-/** Where a returned deposit goes. Only a card payment has a card to name. */
-export const wayBack = (cardHint: string | null) => (cardHint ? 'to your card' : 'to the way you paid');
-
-export const depositReturningMessage = (title: string, amount: number, cardHint: string | null) =>
-  `Your deposit of ${pkr(amount)} for "${title}" is on its way back ${wayBack(cardHint)}.`;
 
 const isSafepayError = (err: unknown): err is Error => err instanceof SafepayUnavailableError || err instanceof SafepayRefusedError;
 
@@ -205,15 +198,14 @@ export async function settleDepositPayment(tracker: string): Promise<SettleResul
     await queueReturns(tx, [payment.id], now);
     const late = deposit.status === 'PENDING';
     if (late) await tx.auctionDeposit.update({ where: { id: deposit.id }, data: { status: 'RETURNING' } });
-    const back = wayBack(view.cardHint);
     await tx.notification.create({
       data: {
         userId: deposit.bidderId,
         type: 'DEPOSIT_RETURNING',
         title: late ? 'Your deposit is on its way back' : 'Your second deposit payment is on its way back',
         message: late
-          ? `"${auction.title}" ended before your payment arrived. Your deposit of ${pkr(deposit.amount)} is on its way back ${back}.`
-          : `You paid the deposit for "${auction.title}" twice. The second ${pkr(deposit.amount)} is on its way back ${back}.`,
+          ? `"${auction.title}" ended before your payment arrived. ${depositOnItsWay({ amount: deposit.amount, cardHint: view.cardHint })}`
+          : `You paid the deposit for "${auction.title}" twice. The second ${pkr(deposit.amount)} is on its way back ${wayBack(view.cardHint)}.`,
       },
     });
     return 'returning';

@@ -1,6 +1,7 @@
 import type { Prisma, SafepayPayment } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
-import { notifyAdmins, pkr } from './deposit.service.js';
+import { notifyAdmins } from './deposit.service.js';
+import { pkr } from './deposit-texts.js';
 import { fetchTracker, refundPayment } from './safepay.service.js';
 
 /**

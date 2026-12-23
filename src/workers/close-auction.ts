@@ -1,6 +1,7 @@
 import { AuctionStatus } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import { settleDepositsAtEnd } from '../services/deposit-outcome.service.js';
+import { depositOnItsWay } from '../services/deposit-texts.js';
 import { getPlatformSettings, paymentDueAtFrom } from '../services/settings.service.js';
 import { dispatchEmail, sendAuctionEndedEmail, sendReserveNotMetEmail } from '../services/email.service.js';
 
@@ -62,7 +63,7 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
     // a job already running when the cancel happens waits here on the row lock and then sees the
     // cancel. Closing it anyway turned a cancelled auction into a sale with a winner who owed money.
     if (!locked || locked.status !== 'ACTIVE') {
-      return { alreadyClosed: true, winningBid: null, notifyWinner: false, reserveMet: null, bidCount: 0, reservePrice: null };
+      return { alreadyClosed: true, winningBid: null, notifyWinner: false, reserveMet: null, bidCount: 0, reservePrice: null, topBiddersDeposit: null };
     }
 
     // BV-018: buyerId is nullable now (a deleted buyer's bid is anonymised in place, not
@@ -97,7 +98,10 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
     });
 
     const winnerId = winBid && reserveMet !== false ? winBid.buyerId : null;
-    const { applied } = await settleDepositsAtEnd(tx, auction, winnerId, new Date());
+    const { applied, returning } = await settleDepositsAtEnd(tx, auction, winnerId, new Date());
+
+    // Only when the top bid was under the reserve: a winner's deposit does not go back.
+    const topBiddersDeposit = winBid ? (returning.get(winBid.buyerId) ?? null) : null;
 
     let notifyWinner = true;
     if (winBid && reserveMet === false) {
@@ -116,7 +120,7 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
             userId: winBid.buyerId,
             type: 'RESERVE_NOT_MET',
             title: 'Reserve price not met',
-            message: `You were the highest bidder on "${auction.title}" at PKR ${winBid.amount.toLocaleString()}, but the seller's reserve was not met, so the item was not sold. No payment is due.`,
+            message: `You were the highest bidder on "${auction.title}" at PKR ${winBid.amount.toLocaleString()}, but the seller's reserve was not met, so the item was not sold. No payment is due.${topBiddersDeposit ? ` ${depositOnItsWay(topBiddersDeposit)}` : ''}`,
           },
         ],
       });
@@ -155,7 +159,7 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
       }
     }
 
-    return { alreadyClosed: false, winningBid: winBid ?? null, notifyWinner, reserveMet, bidCount: locked.bidCount, reservePrice };
+    return { alreadyClosed: false, winningBid: winBid ?? null, notifyWinner, reserveMet, bidCount: locked.bidCount, reservePrice, topBiddersDeposit };
   });
 
   if (txResult.alreadyClosed) {
@@ -180,7 +184,7 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
           reservePrice: txResult.reservePrice!,
           bidCount: txResult.bidCount,
         },
-        { email: winningBid.buyer.email, name: winningBid.buyer.name, amount: winningBid.amount },
+        { email: winningBid.buyer.email, name: winningBid.buyer.name, amount: winningBid.amount, deposit: txResult.topBiddersDeposit },
       ),
       `reserve-not-met (${auction.id})`,
     );

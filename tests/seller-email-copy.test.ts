@@ -47,7 +47,7 @@ const NO_OLD_SCREENS = /My Sales|My Listings/;
 
 describe('the seller emails', () => {
   it('a sale that went unpaid points the seller at My Items for the next step', async () => {
-    await email.sendPaymentDeadlineVoidedEmail(buyer, seller, { title: 'Vintage Lamp', finalAmount: 8_000 });
+    await email.sendPaymentDeadlineVoidedEmail(buyer, seller, { title: 'Vintage Lamp', finalAmount: 8_000, returned: null, forfeited: null });
 
     const html = htmlTo(seller.email);
     expect(html).toMatch(/offer the item to the next-highest bidder[^<]*relist it[^<]*from My Items/);
@@ -58,6 +58,7 @@ describe('the seller emails', () => {
     await email.sendPaymentCompletedEmail(buyer, seller, {
       auctionTitle: 'Vintage Lamp',
       finalAmount: 8_000,
+      depositApplied: 0,
       deliveryAddress: '123 Test Street, Karachi',
       deliveryPhone: '03001234567',
     });
@@ -90,14 +91,14 @@ describe('the refund emails', () => {
   // The e-mails take the refunded sale itself and word each side from it, so the buyer's view can
   // never be handed to the seller by mistake.
   const sale = {
-    status: 'REFUNDED' as const, finalAmount: 30_000, paymentReference: 'PAY-abc123',
+    status: 'REFUNDED' as const, finalAmount: 30_000, depositApplied: 0, paymentReference: 'PAY-abc123',
     paymentMethod: 'JAZZCASH' as const, paymentAccountHint: '0300•••567', bankTransferReference: null,
     refundedAt: new Date('2026-11-15T10:00:00.000Z'), refundReference: 'RFD-abcdefghijkl',
     refundReason: 'NOT_SHIPPED_ADMIN' as const, refundedBy: 'ADMIN' as const, refundNote: 'Seller unreachable',
   };
 
   it('a refund email tells the buyer where the money went, and the seller only why', async () => {
-    await email.sendSaleRefundedEmail(buyer, seller, { auctionTitle: 'Vintage Lamp', by: 'admin', sale });
+    await email.sendSaleRefundedEmail(buyer, seller, { auctionTitle: 'Vintage Lamp', by: 'admin', sale, deposit: null });
 
     const toBuyer = htmlTo(buyer.email);
     for (const text of ['JazzCash 0300•••567', 'The item was not sent, so BidVault refunded you', 'Seller unreachable', 'RFD-abcdefghijkl', 'PAY-abc123', 'Immediately (simulated: no real money moves)', 'Back to', 'Expected']) {
