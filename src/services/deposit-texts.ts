@@ -35,6 +35,14 @@ export const forfeitedSellerMessage = (title: string, f: ForfeitedDeposit) =>
   `The winner of "${title}" did not pay. ${pkr(f.sellerShare)} of their ${pkr(f.deposit)} deposit has been added to ` +
   `your earnings; BidVault kept ${pkr(f.platformShare)}.`;
 
+/** For someone who had lost their deposit, when the item turns out to be one BidVault removes. */
+export const forfeitReturnedMessage = (title: string, d: ReturningDeposit) =>
+  `BidVault removed "${title}", so the ${pkr(d.amount)} deposit you lost is on its way back ${wayBack(d.cardHint)}.`;
+
+/** The seller's side of the same, in the notice and the e-mail about the removal. */
+export const forfeitTakenBack = (amount: number) =>
+  `The ${pkr(amount)} you received from a winner's deposit has been taken back from your earnings.`;
+
 /** Where the deposit half of a refunded sale goes. The other half has its own "Back to". */
 export const depositRefundWay = (cardHint: string | null) =>
   `${cardHint ? 'to the card you paid it with' : 'to the way you paid'}, through Safepay`;

@@ -161,7 +161,8 @@ router.get(
     const [seller, entries] = await Promise.all([
       prisma.user.findUniqueOrThrow({ where: { id: sellerId }, select: { ledgerBalance: true } }),
       prisma.ledgerEntry.findMany({
-        where: { sellerId },
+        // A credit taken back is no longer part of the balance these add up to.
+        where: { sellerId, reversedAt: null },
         include: { transaction: { select: { auction: { select: { title: true } } } } },
         orderBy: { createdAt: 'desc' },
         take: 50,

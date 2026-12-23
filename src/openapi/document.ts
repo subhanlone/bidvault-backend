@@ -485,7 +485,12 @@ const documentInput = {
     // required kind (LedgerEntryKind) and platformShare (all informational for oasdiff).
     // RefundSummary gains an optional depositAmount; its amount is still the total. Behaviour: paying
     // for a sale whose item was removed now says so (409, as before) also after the removal voided it.
-    version: '14.6.0',
+    //
+    // 14.6.1, 2026-12-24, patch (behaviour only, no shape changes): POST
+    // /admin/listings/{listingId}/takedown also returns a deposit that was kept from a winner who did
+    // not pay for the item (or for the item it was relisted from), and takes the seller's share back
+    // off their balance. GET /payments/earnings leaves a credit taken back out of `entries`.
+    version: '14.6.1',
     description:
       'Auction platform API. Generated from the Zod schemas the server actually validates ' +
       'and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\n' +

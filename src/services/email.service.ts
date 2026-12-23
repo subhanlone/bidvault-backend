@@ -3,7 +3,7 @@ import { env } from '../config/env.js';
 import { OTP_EXPIRY_SECONDS } from '../config/otp.js';
 import {
   depositAtStake, depositOnItsWay, depositRefundWay, depositReturningMessage, forfeitedBuyerMessage, forfeitedSellerMessage,
-  type ForfeitedDeposit, type ReturningDeposit, type WinnersDeposit,
+  forfeitTakenBack, type ForfeitedDeposit, type ReturningDeposit, type WinnersDeposit,
 } from './deposit-texts.js';
 import { getPlatformSettings } from './settings.service.js';
 import { decidedByText, refundDateText, refundSummary, type PresentableSale, type RefundSummaryView } from './refund-summary.js';
@@ -511,7 +511,7 @@ export async function sendListingRejectedEmail(
 // in the first place). Same gating as the sibling status emails above.
 export async function sendListingTakenDownEmail(
   to: { email: string; name: string },
-  listing: { title: string; reason: string },
+  listing: { title: string; reason: string; takenBack: number },
 ): Promise<void> {
   if (!(await alertsEnabled())) return;
   await send(to.email, `Your listing has been removed — "${listing.title}"`, base(
@@ -525,6 +525,7 @@ export async function sendListingTakenDownEmail(
       ${infoRow('Reason', listing.reason)}
     </table>
     ${divider()}
+    ${listing.takenBack > 0 ? p(forfeitTakenBack(listing.takenBack)) : ''}
     ${p('If a live auction was running on this listing, it has been cancelled and every bidder notified. Contact support if you believe this was a mistake.')}
     `,
   ));
