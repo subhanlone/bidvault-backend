@@ -29,7 +29,11 @@ if (existsSync(envFile)) {
 // .env when it is imported (see config/env.ts), which would put a real Groq or eBay key into this
 // process. Set here to blank (which config/ai.ts treats as "not configured", and which Prisma's
 // loader leaves alone), the AI is off unless a test sets its own fake keys.
-for (const key of ['GROQ_API_KEY', 'EBAY_APP_ID', 'EBAY_CERT_ID']) {
+// The Safepay keys are blanked for the same reason: the bidder deposit is off unless a test turns it on.
+for (const key of [
+  'GROQ_API_KEY', 'EBAY_APP_ID', 'EBAY_CERT_ID',
+  'SAFEPAY_ENVIRONMENT', 'SAFEPAY_PUBLIC_KEY', 'SAFEPAY_SECRET_KEY', 'SAFEPAY_WEBHOOK_SECRET', 'SAFEPAY_API_HOST',
+]) {
   process.env[key] = '';
 }
 

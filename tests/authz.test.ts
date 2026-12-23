@@ -86,6 +86,10 @@ const OPERATIONS: Op[] = [
     url: (w) => `/auctions/${w.liveAuctionId}/bids`, allow: ['BUYER', 'SELLER', 'ADMIN'] },
   { method: 'post', contractPath: '/auctions/{auctionId}/bids',
     url: (w) => `/auctions/${w.liveAuctionId}/bids`, allow: ['BUYER', 'SELLER'], body: () => ({ amount: 30_000 }) },
+  { method: 'post', contractPath: '/auctions/{auctionId}/deposit/checkout',
+    url: (w) => `/auctions/${w.liveAuctionId}/deposit/checkout`, allow: ['BUYER', 'SELLER'] },
+  { method: 'post', contractPath: '/auctions/{auctionId}/deposit/confirm',
+    url: (w) => `/auctions/${w.liveAuctionId}/deposit/confirm`, allow: ['BUYER', 'SELLER'] },
   // Phase 6 (B4): w.liveAuctionId already has a bid, so the 403/401 checks below (which never
   // reach the has-bids business rule) are what this table needs — the bid-free happy path and
   // the ownership check both live in tests/auction-cancellation.test.ts instead.

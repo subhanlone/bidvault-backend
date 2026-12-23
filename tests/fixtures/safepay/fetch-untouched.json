@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "data": {
+    "token": "track_example",
+    "environment": "sandbox",
+    "state": "TRACKER_STARTED",
+    "intent": "CYBERSOURCE",
+    "mode": "payment",
+    "entry_mode": "example",
+    "client": { "token": "example", "api_key": "sec_example", "name": "Example", "email": "example@example.com", "api_settings": {} },
+    "next_actions": { "CYBERSOURCE": { "kind": "GENERATE_CAPTURE_CONTEXT" }, "RAAST": { "kind": "NOOP" } },
+    "purchase_totals": {
+      "quote_amount": { "currency": "PKR", "amount": 500000 },
+      "base_amount": { "currency": "PKR", "amount": 500000 },
+      "conversion_rate": { "base_currency": "PKR", "quote_currency": "PKR", "rate": 1 }
+    },
+    "payment_method_kind": "example",
+    "is_routed": false
+  }
+}

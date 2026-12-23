@@ -468,7 +468,16 @@ const documentInput = {
     // already has) and for the four hours settings (2,147,483,647, the integer column's own limit).
     // A value above those already failed, as a 500 from the database; it is now a 400 naming the
     // setting. Nothing the server could ever store is refused.
-    version: '14.4.0',
+    //
+    // 14.5.0, 2026-12-24, minor (additive): the bidder's security deposit, paid on Safepay's page. New:
+    // POST /auctions/{auctionId}/deposit/checkout and .../deposit/confirm, and POST
+    // /payments/webhooks/safepay (Safepay only, signed). Auction gains `depositAmount` (null: none
+    // needed; required in responses, which oasdiff reports as a warning) and an optional `myDeposit`,
+    // sent only by GET /auctions/{auctionId} to the viewer it belongs to. NotificationType gains
+    // DEPOSIT_RETURNING, DEPOSIT_RETURNED, DEPOSIT_FORFEITED and DEPOSIT_NEEDS_ADMIN (an open set).
+    // Behaviour: on an auction with a depositAmount, POST /auctions/{auctionId}/bids answers 403 with
+    // code deposit-required until it is paid. No auction has one while Safepay is not configured.
+    version: '14.5.0',
     description:
       'Auction platform API. Generated from the Zod schemas the server actually validates ' +
       'and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\n' +
@@ -1042,7 +1051,8 @@ const documentInput = {
         requestParams: { path: z.object({ auctionId: z.string() }) },
         summary:
           'currentBid and bidCount are read straight from the row — see BV-010. Public; with a valid ' +
-          'bearer token of the auction\'s own seller the reply also carries reservePrice',
+          'bearer token of the auction\'s own seller the reply also carries reservePrice, and with that of someone ' +
+          'who started a deposit on it, myDeposit',
         responses: { 200: okBody(S.AuctionDto, 'The auction'), 404: notFound },
       },
     },
@@ -1066,7 +1076,7 @@ const documentInput = {
           201: okBody(S.BidDto, 'Bid accepted'),
           400: badRequest,
           401: unauthorized,
-          403: forbidden,
+          403: errBody('The wrong role, your own auction, or its deposit is not paid (code deposit-required)'),
           404: notFound,
           // No 409: the row is locked with SELECT ... FOR UPDATE before any of these checks
           // run, so a concurrent bid is serialised behind the lock and re-evaluated against
@@ -1077,6 +1087,50 @@ const documentInput = {
             'The bid violates an auction rule: closed, ended, below the floor, or above the ' +
             'ceiling',
           ),
+        },
+      },
+    },
+    '/auctions/{auctionId}/deposit/checkout': {
+      post: {
+        tags: ['Auctions'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          "Start paying the deposit: answers a link to Safepay's page, good for an hour. Asking again gives a new link " +
+          'to the same payment. Safepay sends the person back to the auction page with ?deposit=return or ?deposit=cancelled',
+        requestParams: { path: z.object({ auctionId: z.string() }) },
+        responses: {
+          200: okBody(z.object({ checkoutUrl: z.string() }), 'Where to pay'),
+          401: unauthorized,
+          403: errBody('The wrong role, or your own auction'),
+          404: notFound,
+          409: errBody('This auction needs no deposit, you have already paid it, or an earlier payment is being checked'),
+          422: unprocessable('The auction is not live'),
+          502: errBody('Safepay could not start the payment'),
+          503: errBody('Safepay is not configured'),
+        },
+      },
+    },
+    '/auctions/{auctionId}/deposit/confirm': {
+      post: {
+        tags: ['Auctions'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          "Ask Safepay about the caller's own deposit payment and answer where the deposit stands. While Safepay cannot " +
+          'be reached the answer is what is stored. Safe to repeat',
+        requestParams: { path: z.object({ auctionId: z.string() }) },
+        responses: { 200: okBody(S.DepositDto, 'The deposit'), 401: unauthorized, 403: forbidden, 404: notFound },
+      },
+    },
+    '/payments/webhooks/safepay': {
+      post: {
+        tags: ['Payments'],
+        summary:
+          "For Safepay only. X-SFPY-SIGNATURE is the hex HMAC-SHA512 of the raw body. The event's figures are never used: " +
+          'the payment it names is read from Safepay again',
+        responses: {
+          200: okBody(z.object({ received: z.literal(true) }), 'Received'),
+          400: errBody('The signature is missing or wrong'),
+          404: errBody('Safepay is not configured'),
         },
       },
     },

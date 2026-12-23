@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 import { checkKycEnv } from './kyc-env.js';
 import { KYC_ENVS } from './kyc.js';
+import { checkSafepayEnv } from './safepay-env.js';
 
 // There is no dotenv dependency here — .env has only ever reached process.env as a side
 // effect of importing @prisma/client, which bundles its own loader. That makes every
@@ -21,8 +22,10 @@ if (process.env.NODE_ENV !== 'test') {
   }
 }
 
+const blankAsUnset = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
+
 /** A secret that may be absent; blank or whitespace-only is treated as absent. */
-const optionalSecret = z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.string().min(1).optional());
+const optionalSecret = z.preprocess(blankAsUnset, z.string().min(1).optional());
 
 /** Exported so a test can check one field's rule without this module's validate-and-exit. */
 export const envSchema = z.object({
@@ -60,6 +63,14 @@ export const envSchema = z.object({
   KYC_ENCRYPTION_KEY: z.string().min(1),
   KYC_FINGERPRINT_KEY: z.string().min(1),
   KYC_ENV: z.enum(KYC_ENVS),
+  // Bidder deposit on Safepay (docs/superpowers/specs/2026-12-23-bidder-deposit-safepay-design.md 6.1).
+  // All unset: the feature is off. Which combinations are allowed is checkSafepayEnv, below. See
+  // config/safepay.ts.
+  SAFEPAY_ENVIRONMENT: z.preprocess(blankAsUnset, z.enum(['sandbox', 'production']).optional()),
+  SAFEPAY_PUBLIC_KEY: optionalSecret,
+  SAFEPAY_SECRET_KEY: optionalSecret,
+  SAFEPAY_WEBHOOK_SECRET: optionalSecret,
+  SAFEPAY_API_HOST: optionalSecret,
   JWT_ACCESS_SECRET: z.string().min(16),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_SECRET: z.string().min(16),
@@ -114,6 +125,12 @@ if (!parsed.success) {
 const kycProblems = checkKycEnv(process.env);
 if (kycProblems.length > 0) {
   console.error(`Invalid KYC environment variables:\n  ${kycProblems.join('\n  ')}`);
+  process.exit(1);
+}
+
+const safepayProblems = checkSafepayEnv(process.env);
+if (safepayProblems.length > 0) {
+  console.error(`Invalid Safepay environment variables:\n  ${safepayProblems.join('\n  ')}`);
   process.exit(1);
 }
 

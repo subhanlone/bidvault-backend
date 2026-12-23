@@ -102,6 +102,11 @@ export const NotificationType = z
     'SELLER_BANK_CHANGE_REQUESTED',
     'SELLER_BANK_CHANGE_APPROVED',
     'SELLER_BANK_CHANGE_REJECTED',
+    // Bidder deposit.
+    'DEPOSIT_RETURNING',
+    'DEPOSIT_RETURNED',
+    'DEPOSIT_FORFEITED',
+    'DEPOSIT_NEEDS_ADMIN',
   ])
   .meta({
     id: 'NotificationType',
@@ -150,6 +155,20 @@ export const UserDto = z
   })
   .meta({ id: 'User' });
 
+/**
+ * A bidder's own security deposit on one auction. PENDING: started, not known to be paid. HELD: paid, the
+ * bidder may bid. APPLIED: counted toward the winner's price. RETURNING, then RETURNED: on its way
+ * back, then back. FORFEITED: the winner did not pay in time.
+ */
+export const DepositDto = z
+  .object({
+    amount: z.number().int(),
+    status: z.enum(['PENDING', 'HELD', 'APPLIED', 'RETURNING', 'RETURNED', 'FORFEITED']),
+    /** Such as "Visa •••1005". Absent until it is paid, and when it was not paid by card. */
+    cardHint: z.string().optional(),
+  })
+  .meta({ id: 'Deposit' });
+
 export const AuctionDto = z
   .object({
     auctionId: z.string(),
@@ -174,6 +193,13 @@ export const AuctionDto = z
     startPrice: z.number().int(),
     currentBid: z.number().int(),
     minIncrement: z.number().int(),
+    /** What a bidder pays, once, before the first bid on this auction. Null: no deposit is needed. */
+    depositAmount: z.number().int().nullable(),
+    /**
+     * The signed-in viewer's own deposit, sent only by GET /auctions/{auctionId} and only to them.
+     * Absent when they never started one.
+     */
+    myDeposit: DepositDto.optional(),
     /**
      * The reserve *amount* is never published — see toAuctionDto for why. Only the verdict:
      * null = no reserve set, false = not reached, true = reached.

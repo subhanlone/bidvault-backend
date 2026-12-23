@@ -1,0 +1,325 @@
+{
+  "ok": true,
+  "data": {
+    "token": "track_made-up",
+    "environment": "sandbox",
+    "state": "TRACKER_REFUNDED",
+    "intent": "CYBERSOURCE",
+    "mode": "payment",
+    "entry_mode": "gpay",
+    "purchase_totals": {
+      "quote_amount": {
+        "currency": "PKR",
+        "amount": 100000
+      },
+      "base_amount": {
+        "currency": "PKR",
+        "amount": 100000
+      },
+      "conversion_rate": {
+        "base_currency": "made-up",
+        "quote_currency": "made-up",
+        "rate": 1
+      }
+    },
+    "charge": {
+      "token": "made-up",
+      "tracker": "track_made-up",
+      "user": "made-up",
+      "amount": {
+        "currency": "PKR",
+        "amount": 100000
+      },
+      "fees": {
+        "currency": "PKR",
+        "amount": 6335
+      },
+      "tax": {
+        "currency": "PKR",
+        "amount": 434
+      },
+      "net": {
+        "currency": "PKR",
+        "amount": 93665
+      },
+      "signature": "made-up",
+      "capture": {
+        "token": "made-up",
+        "tracker": "track_made-up",
+        "attempt": "made-up",
+        "intent": "CYBERSOURCE",
+        "cybersource_rid": "made-up",
+        "kind": "PAYMENT",
+        "totals": {
+          "currency": "PKR",
+          "amount": 100000
+        },
+        "created_at": {
+          "seconds": 1766500000
+        },
+        "updated_at": {
+          "seconds": 1766500000
+        }
+      },
+      "balance": {
+        "currency": "PKR",
+        "amount": 0
+      },
+      "cybersource_refunds": [
+        {
+          "token": "made-up",
+          "tracker": "track_made-up",
+          "attempt": "made-up",
+          "intent": "CYBERSOURCE",
+          "cybersource_rid": "made-up",
+          "is_voidable": true,
+          "totals": {
+            "currency": "PKR",
+            "amount": 100000
+          },
+          "created_at": {
+            "seconds": 1766500000
+          },
+          "updated_at": {
+            "seconds": 1766500000
+          }
+        }
+      ],
+      "created_at": {
+        "seconds": 1766500000
+      },
+      "updated_at": {
+        "seconds": 1766500000
+      },
+      "withholding_tax": {
+        "sales_tax_withholding": {
+          "currency": "PKR",
+          "amount": 2000
+        },
+        "income_tax_withholding": {
+          "currency": "PKR",
+          "amount": 1000
+        },
+        "digital_presence_tax": {
+          "currency": "PKR",
+          "amount": 0
+        }
+      }
+    },
+    "events": [
+      {
+        "intent": "CYBERSOURCE",
+        "type": "ENROLLMENT",
+        "intent_request_id": "made-up",
+        "reason": "Successful enrollment",
+        "created_at": {
+          "seconds": 1766500000
+        }
+      },
+      {
+        "intent": "CYBERSOURCE",
+        "type": "AUTHORIZATION",
+        "intent_request_id": "made-up",
+        "reason": "Successful authorization",
+        "purchase_totals": {
+          "currency": "PKR",
+          "amount": 100000
+        },
+        "created_at": {
+          "seconds": 1766500000
+        }
+      },
+      {
+        "intent": "CYBERSOURCE",
+        "type": "CAPTURE",
+        "intent_request_id": "made-up",
+        "reason": "Successful transaction",
+        "purchase_totals": {
+          "currency": "PKR",
+          "amount": 100000
+        },
+        "created_at": {
+          "seconds": 1766500000
+        }
+      },
+      {
+        "intent": "CYBERSOURCE",
+        "type": "REFUND",
+        "intent_request_id": "made-up",
+        "reason": "Successful refund",
+        "purchase_totals": {
+          "currency": "PKR",
+          "amount": 100000
+        },
+        "created_at": {
+          "seconds": 1766500000
+        }
+      }
+    ],
+    "attempts": [
+      {
+        "token": "made-up",
+        "tracker": "track_made-up",
+        "intent": "CYBERSOURCE",
+        "idempotency_key": "req_made-up",
+        "kind": 1,
+        "actions_performed": [
+          {
+            "token": "made-up",
+            "tracker": "track_made-up",
+            "attempt": "made-up",
+            "kind": "PAYER_AUTH_SETUP",
+            "created_at": {
+              "seconds": 1766500000
+            },
+            "updated_at": {
+              "seconds": 1766500000
+            }
+          },
+          {
+            "token": "made-up",
+            "tracker": "track_made-up",
+            "attempt": "made-up",
+            "kind": "PAYER_AUTH_ENROLLMENT",
+            "created_at": {
+              "seconds": 1766500000
+            },
+            "updated_at": {
+              "seconds": 1766500000
+            }
+          },
+          {
+            "token": "made-up",
+            "tracker": "track_made-up",
+            "attempt": "made-up",
+            "kind": "AUTHORIZATION",
+            "created_at": {
+              "seconds": 1766500000
+            },
+            "updated_at": {
+              "seconds": 1766500000
+            }
+          }
+        ],
+        "payment_method": {
+          "token": "made-up",
+          "tracker": "track_made-up",
+          "attempt": "made-up",
+          "last_four": "1111",
+          "kind": "CARD",
+          "scheme": "Visa",
+          "issuer": "made-up",
+          "bin": "made-up",
+          "expiration_month": "made-up",
+          "expiration_year": "made-up",
+          "created_at": {
+            "seconds": 1766500000
+          },
+          "updated_at": {
+            "seconds": 1766500000
+          }
+        },
+        "authorization": {
+          "token": "auth_made-up",
+          "tracker": "track_made-up",
+          "attempt": "made-up",
+          "intent": "CYBERSOURCE",
+          "cybersource_rid": "made-up",
+          "totals": {
+            "currency": "PKR",
+            "amount": 100000
+          },
+          "created_at": {
+            "seconds": 1766500000
+          },
+          "updated_at": {
+            "seconds": 1766500000
+          }
+        },
+        "capture": {
+          "token": "made-up",
+          "tracker": "track_made-up",
+          "attempt": "made-up",
+          "intent": "CYBERSOURCE",
+          "cybersource_rid": "made-up",
+          "kind": "PAYMENT",
+          "totals": {
+            "currency": "PKR",
+            "amount": 100000
+          },
+          "created_at": {
+            "seconds": 1766500000
+          },
+          "updated_at": {
+            "seconds": 1766500000
+          }
+        },
+        "is_success": true,
+        "created_at": {
+          "seconds": 1766500000
+        },
+        "updated_at": {
+          "seconds": 1766500000
+        },
+        "mode": "payment",
+        "entry_mode": "gpay"
+      },
+      {
+        "token": "made-up",
+        "tracker": "track_made-up",
+        "intent": "CYBERSOURCE",
+        "idempotency_key": "req_made-up",
+        "kind": 2,
+        "actions_performed": [
+          {
+            "token": "made-up",
+            "tracker": "track_made-up",
+            "attempt": "made-up",
+            "kind": "REFUND",
+            "created_at": {
+              "seconds": 1766500000
+            },
+            "updated_at": {
+              "seconds": 1766500000
+            }
+          }
+        ],
+        "refund": {
+          "token": "made-up",
+          "tracker": "track_made-up",
+          "attempt": "made-up",
+          "intent": "CYBERSOURCE",
+          "cybersource_rid": "made-up",
+          "is_voidable": true,
+          "totals": {
+            "currency": "PKR",
+            "amount": 100000
+          },
+          "created_at": {
+            "seconds": 1766500000
+          },
+          "updated_at": {
+            "seconds": 1766500000
+          }
+        },
+        "is_success": true,
+        "created_at": {
+          "seconds": 1766500000
+        },
+        "updated_at": {
+          "seconds": 1766500000
+        },
+        "mode": "payment",
+        "entry_mode": "gpay"
+      }
+    ],
+    "created_at": {
+      "seconds": 1766500000
+    },
+    "updated_at": {
+      "seconds": 1766500000
+    },
+    "payment_method_kind": "card",
+    "is_routed": false
+  }
+}

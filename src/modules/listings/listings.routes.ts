@@ -17,6 +17,7 @@ import {
   sendListingRejectedEmail,
 } from '../../services/email.service.js';
 import { env } from '../../config/env.js';
+import { depositSnapshot } from '../../config/deposit.js';
 import { getPlatformSettings } from '../../services/settings.service.js';
 import { validateCategoryAttributes } from './category-attributes.js';
 import type { ListingDtoType } from '../../openapi/schemas.js';
@@ -143,6 +144,7 @@ async function approveOneListing(
           minIncrement: listing.minIncrement,
           currentBid: listing.startPrice,
           attributes: listing.attributes ?? undefined,
+          ...depositSnapshot(listing.startPrice),
           startTime,
           endTime,
           status: 'ACTIVE',

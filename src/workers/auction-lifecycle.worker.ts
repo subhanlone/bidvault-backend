@@ -20,6 +20,8 @@ import { findOverduePayments, voidOverduePayment } from '../services/auction-con
 import { AI_VALUATION_QUEUE, type AiValuationJobData, type AiValuationJobName } from '../queues/ai-valuation.queue.js';
 import { runAiValuation } from '../services/ai/run-ai-valuation.js';
 import { purgeExpiredKyc, sweepOrphanKycUploads } from '../services/kyc-retention.service.js';
+import { safepayConfig } from '../config/safepay.js';
+import { sweepOpenDepositPayments } from '../services/deposit.service.js';
 import { KYC_SWEEP_FIRST_RUN_MS, KYC_SWEEP_INTERVAL_MS } from '../config/kyc.js';
 
 // BV-025: close-auction.ts sends email through email.service.ts, which reads
@@ -272,6 +274,30 @@ kycSweepFirstRun.unref();
 const kycSweepTimer = setInterval(() => void runKycSweep(), KYC_SWEEP_INTERVAL_MS);
 kycSweepTimer.unref();
 
+/**
+ * Deposit payments nobody came back for: a closed tab, or a webhook that never arrived. Every minute
+ * and not every five, because a bidder may be waiting to bid. Logs only when there was something to do.
+ */
+const DEPOSIT_SWEEP_INTERVAL_MS = 60 * 1000;
+let depositSweepInFlight = false;
+
+async function runDepositSweep(): Promise<void> {
+  if (depositSweepInFlight || !safepayConfig()) return;
+  depositSweepInFlight = true;
+  try {
+    const { checked, closed } = await sweepOpenDepositPayments();
+    if (checked > 0) console.log(`[deposit-sweep] checked ${checked} open payment(s); closed ${closed}.`);
+  } catch (error) {
+    console.error('[deposit-sweep] Sweep failed:', error);
+  } finally {
+    depositSweepInFlight = false;
+  }
+}
+
+void runDepositSweep();
+const depositSweepTimer = setInterval(() => void runDepositSweep(), DEPOSIT_SWEEP_INTERVAL_MS);
+depositSweepTimer.unref();
+
 const heartbeatTimer = setInterval(writeHeartbeat, WORKER_HEARTBEAT_INTERVAL_MS);
 heartbeatTimer.unref();
 
@@ -282,6 +308,7 @@ async function shutdown() {
   clearInterval(paymentSweepTimer);
   clearTimeout(kycSweepFirstRun);
   clearInterval(kycSweepTimer);
+  clearInterval(depositSweepTimer);
   clearInterval(heartbeatTimer);
   await worker.close();
   await aiValuationWorker.close();

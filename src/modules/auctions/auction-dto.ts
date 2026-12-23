@@ -100,6 +100,7 @@ export function toAuctionDto(
     startPrice: auction.startPrice,
     currentBid: auction.currentBid,
     minIncrement: auction.minIncrement,
+    depositAmount: auction.depositAmount,
     // reservePrice is deliberately NOT sent. This DTO is served by the public
     // GET /auctions and GET /auctions/:id, so publishing the amount hands every bidder the
     // seller's hidden floor: bid exactly the reserve and never a rupee more, or walk away on

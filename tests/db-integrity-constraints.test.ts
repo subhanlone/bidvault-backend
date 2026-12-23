@@ -294,6 +294,46 @@ describe('the API states the reserve rule itself', () => {
   });
 });
 
+// 20261224120000_bidder_deposit.
+describe('bidder deposits', () => {
+  const deposit = (overrides: Record<string, unknown> = {}) =>
+    prisma.auctionDeposit.create({ data: { auctionId: w.liveAuctionId, bidderId: w.buyer.id, amount: 5_000, ...overrides } });
+  let trackers = 0;
+  const payment = (depositId: string, overrides: Record<string, unknown> = {}) =>
+    prisma.safepayPayment.create({ data: { depositId, tracker: `track_probe_${++trackers}`, amountPaisa: 500_000, ...overrides } });
+
+  it('an auction deposit is positive, and its platform percent is a percentage', async () => {
+    const live = { where: { id: w.liveAuctionId } };
+    await expectRefusedBy(prisma.auction.update({ ...live, data: { depositAmount: 0 } }), 'Auction_depositAmount_check');
+    await expectRefusedBy(prisma.auction.update({ ...live, data: { forfeitPlatformPercent: -1 } }), 'Auction_forfeitPlatformPercent_check');
+    await expectRefusedBy(prisma.auction.update({ ...live, data: { forfeitPlatformPercent: 101 } }), 'Auction_forfeitPlatformPercent_check');
+  });
+
+  it('a deposit and its payment are for a positive amount, and fees and tries never go below zero', async () => {
+    await expectRefusedBy(deposit({ amount: 0 }), 'AuctionDeposit_amount_check');
+    const { id } = await deposit();
+    await expectRefusedBy(payment(id, { amountPaisa: 0 }), 'SafepayPayment_amountPaisa_check');
+    await expectRefusedBy(payment(id, { feePaisa: -1 }), 'SafepayPayment_feePaisa_check');
+    await expectRefusedBy(payment(id, { refundTries: -1 }), 'SafepayPayment_refundTries_check');
+  });
+
+  it('a bidder has one deposit per auction', async () => {
+    await deposit();
+    await expect(deposit()).rejects.toMatchObject({ code: 'P2002' });
+  });
+
+  it('a deposit has at most one OPEN payment, and any number of finished ones', async () => {
+    const { id } = await deposit();
+    await payment(id, { status: 'CLOSED' });
+    await payment(id, { status: 'CLOSED' });
+    await payment(id);
+    // Prisma names a partial index's columns, not the index.
+    await expect(payment(id)).rejects.toMatchObject({ code: 'P2002' });
+    const other = await deposit({ bidderId: w.otherBuyer.id });
+    await payment(other.id);
+  });
+});
+
 describe('the settings API refuses a number the database cannot store', () => {
   // The columns are 4-byte integers. A larger value used to reach PostgreSQL and fail there, a 500
   // to the admin; the schema now states the limit, so it is a 400 naming the setting.

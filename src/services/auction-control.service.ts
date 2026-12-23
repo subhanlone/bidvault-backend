@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import type { Server } from 'socket.io';
 import { prisma } from '../db/prisma.js';
+import { depositSnapshot } from '../config/deposit.js';
 import { getPlatformSettings, paymentDueAtFrom } from './settings.service.js';
 import { generateListingCode } from '../utils/listing-code.js';
 import { scheduleAuctionLifecycle, cancelScheduledJob } from '../queues/auction-lifecycle.queue.js';
@@ -750,6 +751,8 @@ async function relistOnce(transactionId: string, sellerId: string, startTime: Da
         minIncrement: listing.minIncrement,
         currentBid: listing.startPrice,
         attributes: listing.attributes ?? undefined,
+        // Today's deposit rules, not the ones the first auction was created under.
+        ...depositSnapshot(listing.startPrice),
         startTime,
         endTime,
         status: 'ACTIVE',

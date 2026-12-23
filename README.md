@@ -151,6 +151,18 @@ The API and the worker need the same two keys. The worker runs the daily KYC swe
 ended account are purged five years later, and photos no submission points at are deleted after
 24 hours. See [MIGRATIONS.md](./MIGRATIONS.md) for the constraints Prisma cannot see.
 
+## Bidder deposit (Safepay)
+
+A bidder pays a deposit on Safepay's page before the first bid on an auction. Off by default: with no
+`SAFEPAY_*` variables, new auctions need no deposit. The API and the worker need the same values;
+`.env.example` lists them. Setting only some of them stops the app at boot.
+
+- **Do not switch it on yet:** nothing in the code returns a deposit until the second part is merged.
+- The amount is copied onto the auction when it is created, so turning this on or off never changes a
+  running auction.
+- Safepay cannot call `localhost`, so locally a payment is noticed when the bidder returns to the page, or
+  by the worker's sweep within a minute.
+
 ## Notes
 
 - Prices are integer PKR throughout.

@@ -190,6 +190,11 @@ enum NotificationType {
   SELLER_BANK_CHANGE_REQUESTED
   SELLER_BANK_CHANGE_APPROVED
   SELLER_BANK_CHANGE_REJECTED
+  // Bidder deposit (20261224120000_bidder_deposit).
+  DEPOSIT_RETURNING
+  DEPOSIT_RETURNED
+  DEPOSIT_FORFEITED
+  DEPOSIT_NEEDS_ADMIN
 }
 
 // Every action the code records, or is about to record (the first 21 were checked against the full git
@@ -356,6 +361,8 @@ model User {
   kycReviewed              SellerVerification[]        @relation("KycReviewer")
   kycReverifyRequested     SellerVerification[]        @relation("KycReverifyRequester")
   bankAccountsReviewed     SellerBankAccount[]         @relation("BankReviewer")
+  deposits                 AuctionDeposit[]            @relation("BidderDeposits")
+  depositReturnsResolved   SafepayPayment[]            @relation("DepositReturnResolver")
 }
 
 model Listing {
@@ -410,6 +417,7 @@ model Auction {
   // reserveMet is null while live, and true only with a bid at or above the reserve.
   // That last one compares status as text (20261206130000_reserve_met_check_reads_status_as_text):
   // an enum-typed literal there makes Prisma's enum recreate fail. Do the same in any new CHECK.
+  // From 20261224120000_bidder_deposit: depositAmount > 0, forfeitPlatformPercent 0 to 100.
   id           String               @id @default(cuid())
   listingId    String               @unique
   sellerId     String
@@ -443,6 +451,12 @@ model Auction {
   reviews      SellerReview[]
   reports      ListingReport[]
   aiValuation  AiValuation?
+  deposits     AuctionDeposit[]
+
+  // What a bidder pays before the first bid, and BidVault's percent of a forfeited one. Copied from
+  // config/deposit.ts at creation, so a later change never touches this auction. Null: no deposit.
+  depositAmount          Int?
+  forfeitPlatformPercent Int?
 
   @@index([status, endTime])
   // The browse sorts (price, bid count, newest) each page by keyset on one of these plus id, so
@@ -720,6 +734,88 @@ model Dispute {
   resolvedAt        DateTime?
 
   @@index([status])
+}
+
+// Bidder deposit (docs/superpowers/specs/2026-12-23-bidder-deposit-safepay-design.md 5).
+enum DepositStatus {
+  // Checkout started, not paid.
+  PENDING
+  // Paid: the bidder may bid.
+  HELD
+  // Counted toward the winner's sale.
+  APPLIED
+  // On its way back, then confirmed back by Safepay.
+  RETURNING
+  RETURNED
+  // Kept, because the winner did not pay.
+  FORFEITED
+}
+
+enum SafepayPaymentStatus {
+  OPEN
+  PAID
+  CLOSED
+}
+
+enum DepositRefundStatus {
+  PENDING
+  DONE
+  NEEDS_ADMIN
+}
+
+// One per bidder and auction, paid once, before the first bid.
+model AuctionDeposit {
+  // Database CHECK, hand-written in 20261224120000_bidder_deposit (see MIGRATIONS.md): amount > 0.
+  id        String           @id @default(cuid())
+  auctionId String
+  auction   Auction          @relation(fields: [auctionId], references: [id], onDelete: Restrict)
+  bidderId  String
+  bidder    User             @relation("BidderDeposits", fields: [bidderId], references: [id], onDelete: Restrict)
+  amount    Int
+  status    DepositStatus    @default(PENDING)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @default(now()) @updatedAt
+  payments  SafepayPayment[]
+
+  @@unique([auctionId, bidderId])
+  @@index([bidderId, status])
+}
+
+// One per Safepay tracker. A deposit can have several: an abandoned one, then a paid one.
+model SafepayPayment {
+  // Database CHECKs, hand-written in 20261224120000_bidder_deposit: amountPaisa > 0, feePaisa >= 0,
+  // refundTries >= 0. Also there, the partial unique index SafepayPayment_one_open_per_deposit: at
+  // most one OPEN payment per deposit. Prisma neither creates nor diffs any of them (MIGRATIONS.md).
+  id                      String               @id @default(cuid())
+  depositId               String
+  deposit                 AuctionDeposit       @relation(fields: [depositId], references: [id], onDelete: Restrict)
+  tracker                 String               @unique
+  amountPaisa             Int
+  status                  SafepayPaymentStatus @default(OPEN)
+  // When a checkout link was last made for this tracker. A link lives an hour; an unpaid payment is
+  // closed two hours after its last one.
+  linkIssuedAt            DateTime             @default(now())
+  // When the worker's sweep last asked Safepay about it; the longest unasked goes first.
+  lastCheckedAt           DateTime             @default(now())
+  // Safepay's own figures, read once it is paid. cardHint is such as "Visa •••1005", and null when
+  // the payment was not made by card.
+  feePaisa                Int?
+  cardHint                String?
+  paidAt                  DateTime?
+  // The money going back: null until it is due. The worker's sweep is the queue.
+  refundStatus            DepositRefundStatus?
+  refundTries             Int                  @default(0)
+  refundNextTryAt         DateTime?
+  refundLastError         String?
+  refundedAt              DateTime?
+  refundResolvedByAdminId String?
+  refundResolvedByAdmin   User?                @relation("DepositReturnResolver", fields: [refundResolvedByAdminId], references: [id], onDelete: SetNull)
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @default(now()) @updatedAt
+
+  @@index([depositId])
+  @@index([status, lastCheckedAt])
+  @@index([refundStatus, refundNextTryAt])
 }
 
 // Agentic AI valuation: one comparable-price estimate per auction, from eBay auctions with bids,

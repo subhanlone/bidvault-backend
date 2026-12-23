@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BidVault API",
-    "version": "14.4.0",
+    "version": "14.5.0",
     "description": "Auction platform API. Generated from the Zod schemas the server actually validates and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\nEvery route is rate limited to 300 requests per minute per client address and answers 429 with the standard `RateLimit` headers (draft-8) once that is exceeded. Routes that carry a tighter limit of their own declare 429 individually.\n\nEvery response, errors included, carries `Cache-Control: no-store`: what this API returns is about the signed-in caller (and the sign-in routes return the tokens themselves), so it is not meant to be stored by any cache."
   },
   "servers": [
@@ -3030,7 +3030,7 @@
         "tags": [
           "Auctions"
         ],
-        "summary": "currentBid and bidCount are read straight from the row — see BV-010. Public; with a valid bearer token of the auction's own seller the reply also carries reservePrice",
+        "summary": "currentBid and bidCount are read straight from the row — see BV-010. Public; with a valid bearer token of the auction's own seller the reply also carries reservePrice, and with that of someone who started a deposit on it, myDeposit",
         "parameters": [
           {
             "in": "path",
@@ -3227,7 +3227,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but the wrong role for this route",
+            "description": "The wrong role, your own auction, or its deposit is not paid (code deposit-required)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3248,6 +3248,277 @@
           },
           "422": {
             "description": "The bid violates an auction rule: closed, ended, below the floor, or above the ceiling",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auctions/{auctionId}/deposit/checkout": {
+      "post": {
+        "tags": [
+          "Auctions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Start paying the deposit: answers a link to Safepay's page, good for an hour. Asking again gives a new link to the same payment. Safepay sends the person back to the auction page with ?deposit=return or ?deposit=cancelled",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "auctionId",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where to pay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "checkoutUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "checkoutUrl"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The wrong role, or your own auction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This auction needs no deposit, you have already paid it, or an earlier payment is being checked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The auction is not live",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Safepay could not start the payment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Safepay is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auctions/{auctionId}/deposit/confirm": {
+      "post": {
+        "tags": [
+          "Auctions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Ask Safepay about the caller's own deposit payment and answer where the deposit stands. While Safepay cannot be reached the answer is what is stored. Safe to repeat",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "auctionId",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The deposit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Deposit"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but the wrong role for this route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/payments/webhooks/safepay": {
+      "post": {
+        "tags": [
+          "Payments"
+        ],
+        "summary": "For Safepay only. X-SFPY-SIGNATURE is the hex HMAC-SHA512 of the raw body. The event's figures are never used: the payment it names is read from Safepay again",
+        "responses": {
+          "200": {
+            "description": "Received",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "received": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "received"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The signature is missing or wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Safepay is not configured",
             "content": {
               "application/json": {
                 "schema": {
@@ -10495,6 +10766,21 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "depositAmount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "myDeposit": {
+            "$ref": "#/components/schemas/Deposit"
+          },
           "reserveMet": {
             "type": [
               "boolean",
@@ -10561,6 +10847,7 @@
           "startPrice",
           "currentBid",
           "minIncrement",
+          "depositAmount",
           "reserveMet",
           "bidCount",
           "watcherCount",
@@ -10579,6 +10866,35 @@
           "LIKE_NEW",
           "USED"
         ]
+      },
+      "Deposit": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "HELD",
+              "APPLIED",
+              "RETURNING",
+              "RETURNED",
+              "FORFEITED"
+            ]
+          },
+          "cardHint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "status"
+        ],
+        "additionalProperties": false
       },
       "CategoryAttributes": {
         "type": "object",
@@ -13063,7 +13379,11 @@
           "SELLER_APPEAL_REJECTED",
           "SELLER_BANK_CHANGE_REQUESTED",
           "SELLER_BANK_CHANGE_APPROVED",
-          "SELLER_BANK_CHANGE_REJECTED"
+          "SELLER_BANK_CHANGE_REJECTED",
+          "DEPOSIT_RETURNING",
+          "DEPOSIT_RETURNED",
+          "DEPOSIT_FORFEITED",
+          "DEPOSIT_NEEDS_ADMIN"
         ]
       },
       "NotificationRead": {

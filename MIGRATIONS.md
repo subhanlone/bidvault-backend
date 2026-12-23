@@ -106,6 +106,14 @@ hand-written in that migration, and `prisma migrate diff` (the CI drift gate) ne
   can clear them along with the numbers, photos, notes and fingerprint, keeping only status, reasons
   and dates (spec 6.8). On a live row they are always set; only a purged row has them null.
 
+### Bidder deposit (20261224120000_bidder_deposit)
+
+- **`SafepayPayment_one_open_per_deposit`**, a partial unique index: at most one OPEN payment per
+  deposit, so two clicks on "Pay" cannot leave two payable checkouts. Hand-written and invisible to
+  the drift gate, like the ones above; `tests/db-integrity-constraints.test.ts` notices it missing.
+  Its condition names `SafepayPaymentStatus`, so changing a value of that enum is a by-hand migration
+  too: drop the index, change the enum, create it again.
+
 ## Accepted limits
 
 - **Clock skew.** End Now sets `endTime` from the API's clock, and the database requires
