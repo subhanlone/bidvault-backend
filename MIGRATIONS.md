@@ -129,5 +129,6 @@ hand-written in that migration, and `prisma migrate diff` (the CI drift gate) ne
   and a bid comes after the start, so the gap is at least that long. With one API instance, both
   times come from the same clock.
 - **The ledger is credits only.** `User.ledgerBalance >= 0` and `LedgerEntry.amount > 0` fit
-  today's code, which only pays sellers in. A refund that takes back money already paid out would
-  need both rules reconsidered first.
+  today's code, which pays sellers in and never out. A kept deposit can be taken back
+  (`LedgerEntry.reversedAt`), which is safe because that credit is still in the balance. Paying
+  balances out would need both rules reconsidered first.

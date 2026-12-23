@@ -6,9 +6,10 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { resData } from './helpers/api.js';
 
+const mail = vi.hoisted(() => ({ send: vi.fn((_email: { to: string; subject: string; html: string }) => Promise.resolve({ data: { id: 'email_test' }, error: null })) }));
 vi.mock('resend', () => ({
   Resend: class {
-    emails = { send: vi.fn(() => Promise.resolve({ data: { id: 'email_test' }, error: null })) };
+    emails = mail;
   },
 }));
 
@@ -16,7 +17,7 @@ const { createApp } = await import('../src/app.js');
 const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { closeAuction } = await import('../src/workers/close-auction.js');
-const { offerToNextBidder, takedownListing, voidOverduePayment } = await import('../src/services/auction-control.service.js');
+const { offerToNextBidder, relistFromVoidedTransaction, takedownListing, voidOverduePayment } = await import('../src/services/auction-control.service.js');
 const { confirmDelivery, markShipped, raiseDispute, refundUnansweredReport, refundUnshippedSale, resolveDispute, NOT_SHIPPED_RESPONSE_DAYS } =
   await import('../src/services/fulfillment.service.js');
 const { APPROVED_TEST_CARD } = await import('../src/services/payment-gateway.service.js');
@@ -142,6 +143,107 @@ describe('the winner does not pay in time', () => {
     expect(await payoutAt()).toBeDefined();
     expect((await ledger()).map((e) => [e.kind, e.amount, e.platformShare])).toEqual([['FORFEITED_DEPOSIT', 4_500, 500], ['SALE', 20_500, 0]]);
     expect(await balance()).toBe(before + 4_500 + 20_500);
+  });
+});
+
+describe('the item is removed after the deposit was kept', () => {
+  const REASON = 'Counterfeit';
+  const TAKEN_BACK = "The PKR 4,500 you received from a winner's deposit has been taken back from your earnings.";
+  let before: number;
+  let listingId: string;
+
+  beforeEach(async () => {
+    before = await balance();
+    ({ listingId } = await prisma.auction.findUniqueOrThrow({ where: { id: auctionId } }));
+    await runOutOfTime();
+    expect(await voidOverduePayment(saleId)).toEqual({ kind: 'ok' });
+    expect(await balance()).toBe(before + 4_500);
+  });
+
+  const depositEarnings = async () => {
+    const res = await request(app).get('/api/v1/payments/earnings').set(auth(w.seller.token));
+    return resData<{ entries: Array<{ kind: string }> }>(res).entries.filter((e) => e.kind === 'FORFEITED_DEPOSIT');
+  };
+  const removalNotices = async () =>
+    (await prisma.notification.findMany({ where: { userId: w.seller.id, type: 'LISTING_REMOVED' }, orderBy: { createdAt: 'asc' } })).map((n) => n.message);
+  const payAsNextBidder = async () => {
+    expect(await offerToNextBidder(saleId, w.seller.id)).toEqual({ kind: 'ok' });
+    const paid = await request(app).post(`/api/v1/payments/${saleId}/pay`).set(auth(w.otherBuyer.token))
+      .send({ method: 'CARD', cardNumber: APPROVED_TEST_CARD, deliveryAddress: '123 Test Street, Karachi', deliveryPhone: '03001234567' });
+    expect(resData<{ status: string }>(paid).status).toBe('COMPLETED');
+  };
+
+  async function expectGivenBack() {
+    expect(await depositOf(w.buyer.id)).toMatchObject({ status: 'RETURNING', payments: [{ refundStatus: 'PENDING' }] });
+    expect((await notices(w.buyer.id, 'DEPOSIT_RETURNING')).map((n) => n.message))
+      .toEqual(['BidVault removed "Deposit Probe", so the PKR 5,000 deposit you lost is on its way back to your card.']);
+    expect(await depositEarnings()).toEqual([]);
+  }
+
+  it('goes back to the bidder, and the seller loses their share of it', async () => {
+    expect(await depositEarnings()).toHaveLength(1);
+    expect(await takedownListing(listingId, w.admin.id, REASON)).toEqual({ kind: 'ok' });
+    await expectGivenBack();
+    expect(await balance()).toBe(before);
+    // The entry is kept, as a record of what happened.
+    const entries = await ledger();
+    expect(entries).toMatchObject([{ kind: 'FORFEITED_DEPOSIT', amount: 4_500, platformShare: 500 }]);
+    expect(entries[0].reversedAt).toBeInstanceOf(Date);
+  });
+
+  it('tells the seller in the app and by e-mail, and records it for the admins', async () => {
+    mail.send.mockClear();
+    await takedownListing(listingId, w.admin.id, REASON);
+    expect(await removalNotices()).toEqual([`Your listing "Deposit Probe" was removed by an admin: ${REASON}. ${TAKEN_BACK}`]);
+    await vi.waitFor(() => expect(mail.send.mock.calls.some(([m]) => m.subject.startsWith('Your listing has been removed') && m.html.includes('PKR 4,500'))).toBe(true));
+    const log = await prisma.auditLog.findFirstOrThrow({ where: { action: 'LISTING_REMOVED', entityId: listingId } });
+    expect(log.metadata).toEqual({ reason: REASON, forfeitedDepositsReturned: [{ depositId: (await depositOf(w.buyer.id)).id, amount: 5_000, takenBackFromSeller: 4_500 }] });
+  });
+
+  it('goes back too when the next bidder has already paid, who is refunded as well', async () => {
+    await payAsNextBidder();
+    expect(await takedownListing(listingId, w.admin.id, REASON)).toEqual({ kind: 'ok' });
+    await expectGivenBack();
+    expect(await sale()).toMatchObject({ status: 'REFUNDED', winnerId: w.otherBuyer.id });
+    expect(await balance()).toBe(before);
+  });
+
+  it('takes back only the deposit when the next bidder already has the item', async () => {
+    await payAsNextBidder();
+    await markShipped(saleId, w.seller.id);
+    await confirmDelivery(saleId, { requireWinnerId: w.otherBuyer.id });
+    expect(await takedownListing(listingId, w.admin.id, REASON)).toEqual({ kind: 'ok' });
+    await expectGivenBack();
+    expect(await sale()).toMatchObject({ status: 'DELIVERED' });
+    expect(await balance()).toBe(before + 20_500);
+    expect((await ledger()).map((e) => [e.kind, e.reversedAt !== null])).toEqual([['FORFEITED_DEPOSIT', true], ['SALE', false]]);
+  });
+
+  it('goes back when it is the relisted copy that is removed, and only once if both are', async () => {
+    const relisted = await relistFromVoidedTransaction(saleId, w.seller.id);
+    if (relisted.kind !== 'ok') throw new Error(`relist: ${relisted.kind}`);
+    const results = await Promise.all([takedownListing(relisted.listingId, w.admin.id, REASON), takedownListing(listingId, w.admin.id, REASON)]);
+    expect(results).toEqual([{ kind: 'ok' }, { kind: 'ok' }]);
+    await expectGivenBack();
+    expect(await balance()).toBe(before);
+    // Whichever removal came first took it back; the other says nothing about money.
+    expect((await removalNotices()).filter((m) => m.includes(TAKEN_BACK))).toHaveLength(1);
+  });
+
+  it('goes back when only the relisted copy is removed', async () => {
+    const relisted = await relistFromVoidedTransaction(saleId, w.seller.id);
+    if (relisted.kind !== 'ok') throw new Error(`relist: ${relisted.kind}`);
+    expect(await takedownListing(relisted.listingId, w.admin.id, REASON)).toEqual({ kind: 'ok' });
+    await expectGivenBack();
+    expect(await balance()).toBe(before);
+  });
+
+  it('stays kept when another item of the seller is removed', async () => {
+    const other = await prisma.auction.findUniqueOrThrow({ where: { id: w.liveAuctionId } });
+    expect(await takedownListing(other.listingId, w.admin.id, REASON)).toEqual({ kind: 'ok' });
+    expect(await depositOf(w.buyer.id)).toMatchObject({ status: 'FORFEITED', payments: [{ refundStatus: null }] });
+    expect(await balance()).toBe(before + 4_500);
+    expect((await removalNotices())[0]).not.toContain('taken back');
   });
 });
 

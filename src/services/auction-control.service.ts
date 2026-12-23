@@ -2,8 +2,8 @@ import { Prisma } from '@prisma/client';
 import type { Server } from 'socket.io';
 import { prisma } from '../db/prisma.js';
 import { depositSnapshot } from '../config/deposit.js';
-import { forfeitAppliedDeposit, returnAppliedDeposit, settleDepositsAtEnd } from './deposit-outcome.service.js';
-import { depositOnItsWay, type ReturningDeposit } from './deposit-texts.js';
+import { forfeitAppliedDeposit, returnAppliedDeposit, returnForfeitedDeposits, settleDepositsAtEnd } from './deposit-outcome.service.js';
+import { depositOnItsWay, forfeitTakenBack, type ReturningDeposit } from './deposit-texts.js';
 import { sentence } from './refund-summary.js';
 import { getPlatformSettings, paymentDueAtFrom } from './settings.service.js';
 import { generateListingCode } from '../utils/listing-code.js';
@@ -809,7 +809,8 @@ export type TakedownListingResult = { kind: 'ok' } | { kind: 'not-found' } | { k
  * underneath is still ACTIVE it is cancelled (every bidder told), a sale still waiting for payment
  * is voided, and a sale paid for but not yet sent is refunded (FR-02: a removed item, stolen or
  * counterfeit, must not be sent; eBay likewise refunds at once when it acts against a seller). A
- * sale already shipped is left to the buyer's confirm-or-dispute window.
+ * sale already shipped is left to the buyer's confirm-or-dispute window. A deposit kept from a winner who
+ * did not pay for the item goes back to them, whatever became of the item since.
  *
  * All of it is one transaction. It used to check the listing outside any lock, commit REMOVED,
  * then cancel the auction separately: a close job running at that moment turned the auction into a
@@ -852,13 +853,15 @@ export async function takedownListing(
       data: { status: 'REMOVED', rejectionReason: reason },
       include: { seller: { select: { email: true, name: true } } },
     });
+    const forfeits = await returnForfeitedDeposits(tx, listing.id, new Date());
+    const takenBack = forfeits.reduce((sum, f) => sum + f.takenBackFromSeller, 0);
     await tx.auditLog.create({
       data: {
         actorUserId: adminUserId,
         action: 'LISTING_REMOVED',
         entityType: 'Listing',
         entityId: listing.id,
-        metadata: { reason },
+        metadata: { reason, ...(forfeits.length > 0 ? { forfeitedDepositsReturned: forfeits } : {}) },
       },
     });
     await tx.notification.create({
@@ -866,7 +869,7 @@ export async function takedownListing(
         userId: listing.sellerId,
         type: 'LISTING_REMOVED',
         title: 'Listing removed',
-        message: `Your listing "${listing.title}" was removed by an admin: ${reason}`,
+        message: `Your listing "${listing.title}" was removed by an admin: ${reason}${takenBack > 0 ? `${/[.!?]$/.test(reason) ? '' : '.'} ${forfeitTakenBack(takenBack)}` : ''}`,
       },
     });
 
@@ -904,7 +907,7 @@ export async function takedownListing(
     const cancelled =
       auction && auctionRow?.status === 'ACTIVE' ? await cancelLockedAuction(tx, auction.id, cancelActor) : null;
 
-    return { kind: 'ok' as const, listing, auctionId: auction?.id, cancelled, refunded };
+    return { kind: 'ok' as const, listing, auctionId: auction?.id, cancelled, refunded, takenBack };
   });
 
   if (outcome.kind !== 'ok') return { kind: outcome.kind };
@@ -914,7 +917,7 @@ export async function takedownListing(
   }
   if (outcome.refunded) announceRefund(outcome.refunded, refundActor);
   dispatchEmail(
-    sendListingTakenDownEmail(outcome.listing.seller, { title: outcome.listing.title, reason }),
+    sendListingTakenDownEmail(outcome.listing.seller, { title: outcome.listing.title, reason, takenBack: outcome.takenBack }),
     `listing-taken-down (${listingId})`,
   );
 
