@@ -51,17 +51,19 @@ const IN_FULFILMENT: TransactionStatus[] = ['COMPLETED', 'SHIPPED', 'DISPUTED'];
  * side of a sale:
  *   - no ACTIVE auction, and no listing still waiting for review (it could otherwise be approved
  *     and sold with nobody behind it);
- *   - no bid on an auction that is still running (the bidder could win it);
+ *   - no bid on an auction that is still running (the bidder could win it), and no deposit held for
+ *     one;
  *   - no sale that is not finished: waiting for payment, paid but not shipped, shipped but not
  *     received, or disputed. The other party is still owed something on every one of these.
  * Finished history (DELIVERED, REFUNDED, VOIDED, a closed auction, a past bid) blocks nothing.
  */
 export async function checkAccountDeletable(userId: string): Promise<DeleteGuardResult> {
   const eitherSide = { OR: [{ winnerId: userId }, { sellerId: userId }] };
-  const [activeAuctions, listingsInReview, liveBids, awaitingPayment, inFulfilment] = await Promise.all([
+  const [activeAuctions, listingsInReview, liveBids, heldDeposits, awaitingPayment, inFulfilment] = await Promise.all([
     prisma.auction.count({ where: { sellerId: userId, status: 'ACTIVE' } }),
     prisma.listing.count({ where: { sellerId: userId, status: 'PENDING' } }),
     prisma.bid.count({ where: { buyerId: userId, auction: { status: 'ACTIVE' } } }),
+    prisma.auctionDeposit.count({ where: { bidderId: userId, status: 'HELD' } }),
     prisma.auctionTransaction.count({ where: { status: { in: AWAITING_PAYMENT }, ...eitherSide } }),
     prisma.auctionTransaction.count({ where: { status: { in: IN_FULFILMENT }, ...eitherSide } }),
   ]);
@@ -74,6 +76,9 @@ export async function checkAccountDeletable(userId: string): Promise<DeleteGuard
   }
   if (liveBids > 0) {
     return { allowed: false, reason: 'You have a bid on an auction that is still running. It must end before your account can be deleted.' };
+  }
+  if (heldDeposits > 0) {
+    return { allowed: false, reason: 'You have a deposit on an auction that is still running. It must end before your account can be deleted.' };
   }
   if (awaitingPayment > 0) {
     return { allowed: false, reason: 'You have a purchase or sale awaiting payment. It must be completed or voided by an admin before your account can be deleted.' };

@@ -1,5 +1,6 @@
 import { AuctionStatus } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
+import { settleDepositsAtEnd } from '../services/deposit-outcome.service.js';
 import { getPlatformSettings, paymentDueAtFrom } from '../services/settings.service.js';
 import { dispatchEmail, sendAuctionEndedEmail, sendReserveNotMetEmail } from '../services/email.service.js';
 
@@ -95,6 +96,9 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
       data: { status: AuctionStatus.CLOSED, reserveMet },
     });
 
+    const winnerId = winBid && reserveMet !== false ? winBid.buyerId : null;
+    const { applied } = await settleDepositsAtEnd(tx, auction, winnerId, new Date());
+
     let notifyWinner = true;
     if (winBid && reserveMet === false) {
       // Bids were placed but the top one was under the floor. Both sides need telling: the
@@ -130,6 +134,7 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
           winnerId: winBid.buyerId,
           sellerId: auction.sellerId,
           finalAmount: winBid.amount,
+          depositApplied: applied,
           status: 'PENDING',
           // The buyer's payment clock starts now; the payment sweep voids the sale if it runs out.
           paymentDueAt: paymentDueAtFrom(new Date(), paymentDeadlineHours),

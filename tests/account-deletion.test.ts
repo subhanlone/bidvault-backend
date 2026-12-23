@@ -31,6 +31,7 @@ const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { seedWorld, PASSWORD } = await import('./helpers/world.js');
 const { checkAccountDeletable } = await import('../src/services/account.service.js');
+const { givenDepositAuction, givenHeldDeposit } = await import('./helpers/deposit.js');
 
 type World = Awaited<ReturnType<typeof seedWorld>>;
 
@@ -63,6 +64,21 @@ const finishOtherSale = () =>
   prisma.auctionTransaction.update({ where: { id: w.otherBuyerTransactionId }, data: { status: 'DELIVERED' } });
 
 describe('checkAccountDeletable', () => {
+  it('refuses a bidder whose deposit is still held, though they never bid', async () => {
+    await finishOtherSale();
+    await prisma.bid.deleteMany({ where: { buyerId: w.otherBuyer.id } });
+    expect(await checkAccountDeletable(w.otherBuyer.id)).toEqual({ allowed: true });
+    const { id } = await givenDepositAuction(w);
+    const { depositId } = await givenHeldDeposit(id, w.otherBuyer.id);
+    expect(await checkAccountDeletable(w.otherBuyer.id)).toEqual({
+      allowed: false,
+      reason: 'You have a deposit on an auction that is still running. It must end before your account can be deleted.',
+    });
+    // On its way back: Safepay needs nothing more from the account.
+    await prisma.auctionDeposit.update({ where: { id: depositId }, data: { status: 'RETURNING' } });
+    expect(await checkAccountDeletable(w.otherBuyer.id)).toEqual({ allowed: true });
+  });
+
   it('refuses a seller with an active auction', async () => {
     const result = await checkAccountDeletable(w.seller.id);
     // expect.stringMatching returns `any` (an asymmetric matcher, not really a string) by

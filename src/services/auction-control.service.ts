@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import type { Server } from 'socket.io';
 import { prisma } from '../db/prisma.js';
 import { depositSnapshot } from '../config/deposit.js';
+import { settleDepositsAtEnd } from './deposit-outcome.service.js';
 import { getPlatformSettings, paymentDueAtFrom } from './settings.service.js';
 import { generateListingCode } from '../utils/listing-code.js';
 import { scheduleAuctionLifecycle, cancelScheduledJob } from '../queues/auction-lifecycle.queue.js';
@@ -42,6 +43,7 @@ export type CancelActor = { userId: string; isAdmin: boolean; reason: string };
 export type CancelledAuction = {
   title: string;
   seller: { id: string; email: string; name: string };
+  /** Everyone with a stake in it: who bid, and who paid a deposit and had not bid yet. */
   bidders: { id: string; email: string; name: string }[];
 };
 
@@ -79,9 +81,11 @@ export async function cancelLockedAuction(
         distinct: ['buyerId'],
         include: { buyer: { select: { id: true, email: true, name: true } } },
       },
+      deposits: { where: { status: 'HELD' }, select: { bidder: { select: { id: true, email: true, name: true } } } },
     },
   });
-  const bidders = full.bids.map((b) => b.buyer!);
+  const bidders = [...new Map([...full.bids.map((b) => b.buyer!), ...full.deposits.map((d) => d.bidder)].map((u) => [u.id, u])).values()];
+  await settleDepositsAtEnd(tx, full, null, new Date());
 
   await tx.notification.createMany({
     data: [

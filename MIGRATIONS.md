@@ -114,6 +114,12 @@ hand-written in that migration, and `prisma migrate diff` (the CI drift gate) ne
   Its condition names `SafepayPaymentStatus`, so changing a value of that enum is a by-hand migration
   too: drop the index, change the enum, create it again.
 
+### Deposit outcomes (20261226120000_deposit_outcomes)
+
+- **`AuctionTransaction_depositApplied_check`** compares two columns, `depositApplied` and
+  `finalAmount`. A second-chance offer re-targets a sale at a lower bid, so it must set
+  `depositApplied` to 0 in the same UPDATE.
+
 ## Accepted limits
 
 - **Clock skew.** End Now sets `endTime` from the API's clock, and the database requires

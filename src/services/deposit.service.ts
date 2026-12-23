@@ -32,6 +32,12 @@ const SWEEP_BATCH = 50;
 
 const pkr = (n: number) => `PKR ${n.toLocaleString('en-US')}`;
 
+/** Where a returned deposit goes. Only a card payment has a card to name. */
+export const wayBack = (cardHint: string | null) => (cardHint ? 'to your card' : 'to the way you paid');
+
+export const depositReturningMessage = (title: string, amount: number, cardHint: string | null) =>
+  `Your deposit of ${pkr(amount)} for "${title}" is on its way back ${wayBack(cardHint)}.`;
+
 const isSafepayError = (err: unknown): err is Error => err instanceof SafepayUnavailableError || err instanceof SafepayRefusedError;
 
 export type DepositView = { amount: number; status: DepositStatus; cardHint?: string };
@@ -195,10 +201,10 @@ export async function settleDepositPayment(tracker: string): Promise<SettleResul
       return 'held';
     }
 
-    await queueReturn(tx, payment.id, now);
+    await queueReturns(tx, [payment.id], now);
     const late = deposit.status === 'PENDING';
     if (late) await tx.auctionDeposit.update({ where: { id: deposit.id }, data: { status: 'RETURNING' } });
-    const back = view.cardHint ? 'to your card' : 'to the way you paid';
+    const back = wayBack(view.cardHint);
     await tx.notification.create({
       data: {
         userId: deposit.bidderId,
@@ -213,9 +219,9 @@ export async function settleDepositPayment(tracker: string): Promise<SettleResul
   });
 }
 
-/** Puts a paid payment in line to be sent back. */
-export async function queueReturn(tx: Prisma.TransactionClient, paymentId: string, now: Date): Promise<void> {
-  await tx.safepayPayment.update({ where: { id: paymentId }, data: { refundStatus: 'PENDING', refundNextTryAt: now } });
+/** Puts paid payments in line to be sent back. */
+export async function queueReturns(tx: Prisma.TransactionClient, paymentIds: string[], now: Date): Promise<void> {
+  await tx.safepayPayment.updateMany({ where: { id: { in: paymentIds } }, data: { refundStatus: 'PENDING', refundNextTryAt: now } });
 }
 
 /** Safepay took a sum we never asked for. Nothing is credited, and a person decides what to do. */
