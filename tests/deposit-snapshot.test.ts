@@ -5,6 +5,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { resData } from './helpers/api.js';
+import type { SafepayConfig } from '../src/config/safepay.js';
 import { SAFEPAY_TEST_CONFIG } from './helpers/safepay-config.js';
 
 vi.mock('resend', () => ({
@@ -12,7 +13,7 @@ vi.mock('resend', () => ({
     emails = { send: vi.fn(() => Promise.resolve({ data: { id: 'email_test' }, error: null })) };
   },
 }));
-const safepayConfig = vi.hoisted(() => vi.fn());
+const safepayConfig = vi.hoisted(() => vi.fn<() => SafepayConfig | null>());
 vi.mock('../src/config/safepay.js', () => ({ safepayConfig }));
 
 const { createApp } = await import('../src/app.js');
