@@ -179,6 +179,8 @@ export const AuctionDto = z
     startPrice: z.number().int(),
     currentBid: z.number().int(),
     minIncrement: z.number().int(),
+    /** What a bidder pays, once, before the first bid on this auction. Null: no deposit is needed. */
+    depositAmount: z.number().int().nullable(),
     /**
      * The reserve *amount* is never published — see toAuctionDto for why. Only the verdict:
      * null = no reserve set, false = not reached, true = reached.
