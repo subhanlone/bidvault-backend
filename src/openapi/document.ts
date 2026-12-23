@@ -1802,6 +1802,50 @@ const documentInput = {
         },
       },
     },
+    '/admin/deposit-returns': {
+      get: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Bidder deposits that could not be sent back and need an admin, oldest first',
+        responses: {
+          200: okBody(z.object({ items: z.array(S.StuckDepositReturnDto) }), 'Returns that need an admin'),
+          401: unauthorized,
+          403: forbidden,
+        },
+      },
+    },
+    '/admin/deposit-returns/{paymentId}/retry': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Puts a stuck deposit return back in line; the worker tries it within a minute. Audited',
+        requestParams: { path: z.object({ paymentId: z.string() }) },
+        responses: {
+          200: okBody(z.object({ paymentId: z.string(), status: z.literal('PENDING') }), 'Back in line'),
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('This return does not need an admin'),
+        },
+      },
+    },
+    '/admin/deposit-returns/{paymentId}/mark-done': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Records that the admin returned a stuck deposit by hand, and tells the bidder. Audited',
+        requestParams: { path: z.object({ paymentId: z.string() }) },
+        requestBody: jsonRequest(R.markDepositReturnDoneSchema),
+        responses: {
+          200: okBody(z.object({ paymentId: z.string(), status: z.literal('DONE') }), 'Recorded as returned'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('This return does not need an admin'),
+        },
+      },
+    },
     '/admin/transactions/{transactionId}/refund': {
       post: {
         tags: ['Admin'],

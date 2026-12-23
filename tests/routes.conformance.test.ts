@@ -1237,6 +1237,42 @@ describe('admin', () => {
     expect(other.body).toEqual(failureContaining('already marked actioned'));
   });
 
+  /** A deposit whose return gave up: the subject of the three routes below. */
+  const givenStuckReturn = async () => {
+    const { givenDepositAuction, givenHeldDeposit } = await import('./helpers/deposit.js');
+    const { depositId, paymentId } = await givenHeldDeposit((await givenDepositAuction(w)).id, w.buyer.id);
+    await prisma.auctionDeposit.update({ where: { id: depositId }, data: { status: 'RETURNING' } });
+    await prisma.safepayPayment.update({ where: { id: paymentId }, data: { refundStatus: 'NEEDS_ADMIN', refundTries: 6, refundLastError: 'Refused' } });
+    return paymentId;
+  };
+
+  it('GET /admin/deposit-returns', async () => {
+    hit('get', '/admin/deposit-returns');
+    const paymentId = await givenStuckReturn();
+    const res = await request(app).get(api('/admin/deposit-returns')).set(auth(w.admin.token));
+    expect(res.status).toBe(200);
+    expect(resData<{ items: Array<{ paymentId: string }> }>(res).items.map((i) => i.paymentId)).toEqual([paymentId]);
+  });
+
+  it('POST /admin/deposit-returns/{paymentId}/retry', async () => {
+    hit('post', '/admin/deposit-returns/{paymentId}/retry');
+    const paymentId = await givenStuckReturn();
+    const res = await request(app).post(api(`/admin/deposit-returns/${paymentId}/retry`)).set(auth(w.admin.token));
+    expect(res.status).toBe(200);
+    expect(resData(res)).toEqual({ paymentId, status: 'PENDING' });
+  });
+
+  it('POST /admin/deposit-returns/{paymentId}/mark-done', async () => {
+    hit('post', '/admin/deposit-returns/{paymentId}/mark-done');
+    const paymentId = await givenStuckReturn();
+    const res = await request(app)
+      .post(api(`/admin/deposit-returns/${paymentId}/mark-done`))
+      .set(auth(w.admin.token))
+      .send({ note: 'Refunded in the Safepay dashboard.' });
+    expect(res.status).toBe(200);
+    expect(resData(res)).toEqual({ paymentId, status: 'DONE' });
+  });
+
   it('GET /admin/transactions/unshipped', async () => {
     hit('get', '/admin/transactions/unshipped');
     await prisma.auctionTransaction.update({

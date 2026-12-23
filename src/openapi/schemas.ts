@@ -683,6 +683,23 @@ export const AdminTransactionDto = z
   })
   .meta({ id: 'AdminTransaction' });
 
+/** A bidder's deposit payment the worker could not send back (GET /admin/deposit-returns). */
+export const StuckDepositReturnDto = z
+  .object({
+    paymentId: z.string(),
+    auctionId: z.string(),
+    auctionTitle: z.string(),
+    bidderName: z.string(),
+    /** The deposit that was asked for. When Safepay took another sum, `lastError` says which. */
+    amount: z.number().int(),
+    /** Safepay's own name for the payment, to find it in their dashboard. */
+    tracker: z.string(),
+    tries: z.number().int(),
+    lastError: z.string().nullable(),
+    createdAt: isoDateTime,
+  })
+  .meta({ id: 'StuckDepositReturn' });
+
 /** A row in GET /admin/users — the directory the C2 suspend/reinstate and BV-018 anonymize
  * routes act on. Cursor-paginated (see PaginatedAdminUsersDto) since the user population,
  * unlike the pending-listing/pending-transaction queues elsewhere in this file, is unbounded

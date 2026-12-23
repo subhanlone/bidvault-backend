@@ -22,6 +22,7 @@ import { runAiValuation } from '../services/ai/run-ai-valuation.js';
 import { purgeExpiredKyc, sweepOrphanKycUploads } from '../services/kyc-retention.service.js';
 import { safepayConfig } from '../config/safepay.js';
 import { sweepOpenDepositPayments } from '../services/deposit.service.js';
+import { processDueReturns } from '../services/deposit-return.service.js';
 import { KYC_SWEEP_FIRST_RUN_MS, KYC_SWEEP_INTERVAL_MS } from '../config/kyc.js';
 
 // BV-025: close-auction.ts sends email through email.service.ts, which reads
@@ -276,7 +277,8 @@ kycSweepTimer.unref();
 
 /**
  * Deposit payments nobody came back for: a closed tab, or a webhook that never arrived. Every minute
- * and not every five, because a bidder may be waiting to bid. Logs only when there was something to do.
+ * and not every five, because a bidder may be waiting to bid. Then the deposits due to go back. Logs
+ * only when there was something to do.
  */
 const DEPOSIT_SWEEP_INTERVAL_MS = 60 * 1000;
 let depositSweepInFlight = false;
@@ -287,6 +289,8 @@ async function runDepositSweep(): Promise<void> {
   try {
     const { checked, closed } = await sweepOpenDepositPayments();
     if (checked > 0) console.log(`[deposit-sweep] checked ${checked} open payment(s); closed ${closed}.`);
+    const { done, retrying, needsAdmin } = await processDueReturns();
+    if (done + retrying + needsAdmin > 0) console.log(`[deposit-sweep] returned ${done} payment(s); ${retrying} to try again; ${needsAdmin} for an admin.`);
   } catch (error) {
     console.error('[deposit-sweep] Sweep failed:', error);
   } finally {
