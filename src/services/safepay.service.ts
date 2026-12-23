@@ -126,7 +126,8 @@ export async function createTracker(input: { amountPkr: number; depositId: strin
       amount: toPaisa(input.amountPkr),
       // BidVault bears Safepay's fee; the bidder pays exactly the deposit.
       include_fees: false,
-      metadata: { source: 'hosted', deposit_id: input.depositId },
+      // The only two keys Safepay takes; it refuses the payment over any other.
+      metadata: { source: 'hosted', order_id: input.depositId },
     }),
   );
   return data.tracker.token;

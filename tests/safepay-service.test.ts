@@ -73,9 +73,11 @@ describe('starting a payment', () => {
       headers: { 'x-sfpy-merchant-secret': 'test-secret-key' },
       body: {
         merchant_api_key: 'sec_test_public', intent: 'CYBERSOURCE', mode: 'payment', currency: 'PKR', amount: 500_000,
-        include_fees: false, metadata: { source: 'hosted', deposit_id: 'dep1' },
+        include_fees: false,
       },
     });
+    // Safepay refuses the whole payment over any other key: "unsupported meta key" (sandbox, 2026-12-24).
+    expect((calls[0].body as { metadata: unknown }).metadata).toEqual({ source: 'hosted', order_id: 'dep1' });
   });
 
   it('refuses an answer with no tracker in it', async () => {
