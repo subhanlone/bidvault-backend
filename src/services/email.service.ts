@@ -1,6 +1,10 @@
 import { Resend } from 'resend';
 import { env } from '../config/env.js';
 import { OTP_EXPIRY_SECONDS } from '../config/otp.js';
+import {
+  depositAtStake, depositOnItsWay, depositRefundWay, depositReturningMessage, forfeitedBuyerMessage, forfeitedSellerMessage,
+  type ForfeitedDeposit, type ReturningDeposit, type WinnersDeposit,
+} from './deposit-texts.js';
 import { getPlatformSettings } from './settings.service.js';
 import { decidedByText, refundDateText, refundSummary, type PresentableSale, type RefundSummaryView } from './refund-summary.js';
 
@@ -533,7 +537,7 @@ export async function sendListingTakenDownEmail(
 export async function sendAuctionEndedEmail(
   seller: { email: string; name: string },
   auction: { title: string; bidCount: number },
-  winner: { email: string; name: string; amount: number } | null,
+  winner: { email: string; name: string; amount: number; deposit: WinnersDeposit | null } | null,
   notifyWinner = true,
 ): Promise<void> {
   if (!(await alertsEnabled())) return;
@@ -574,6 +578,7 @@ export async function sendAuctionEndedEmail(
     const winnerBody = `
       ${h1('Congratulations — you won!')}
       ${p(`Hi ${winner.name}, you placed the winning bid on this auction. Complete your payment to claim the item.`)}
+      ${winner.deposit ? p(depositAtStake(winner.deposit)) : ''}
       ${divider()}
       <table width="100%" cellpadding="0" cellspacing="0">
         ${infoRow('Item', auction.title)}
@@ -596,7 +601,7 @@ export async function sendAuctionEndedEmail(
 export async function sendReserveNotMetEmail(
   seller: { email: string; name: string },
   auction: { title: string; reservePrice: number; bidCount: number },
-  topBidder: { email: string; name: string; amount: number },
+  topBidder: { email: string; name: string; amount: number; deposit: ReturningDeposit | null },
 ): Promise<void> {
   if (!(await alertsEnabled())) return;
   const pkr = (n: number) => `PKR ${n.toLocaleString()}`;
@@ -633,7 +638,7 @@ export async function sendReserveNotMetEmail(
       ${infoRow('Result', 'Not sold — reserve not met')}
     </table>
     ${divider()}
-    ${p('No payment is due and nothing has been charged. Browse BidVault for similar items still open for bidding.')}
+    ${p(`No payment is due${topBidder.deposit ? `. ${depositOnItsWay(topBidder.deposit)}` : ' and nothing has been charged.'} Browse BidVault for similar items still open for bidding.`)}
   `;
   await send(
     topBidder.email,
@@ -643,13 +648,17 @@ export async function sendReserveNotMetEmail(
 }
 
 // B4/C4, Phase 6: one function for both cancel paths (seller withdrawing a bid-free auction,
-// admin stopping any auction) — `bidders` is empty for the seller path by construction (that
-// route only allows cancelling before a first bid lands), so the loop below is simply a no-op
-// there rather than needing its own branch.
+// admin stopping any auction). `bidders` is everyone who bid or has a deposit held. On the seller's
+// path nobody has bid (that route only allows cancelling before a first bid lands), so there it is
+// only those who had paid a deposit.
 export async function sendAuctionCancelledEmail(
   seller: { email: string; name: string },
   auction: { title: string },
-  opts: { reason: string; cancelledByAdmin: boolean; bidders: { email: string; name: string }[] },
+  opts: {
+    reason: string;
+    cancelledByAdmin: boolean;
+    bidders: { email: string; name: string; hadBid: boolean; deposit: ReturningDeposit | null }[];
+  },
 ): Promise<void> {
   if (!(await alertsEnabled())) return;
   const sellerBody = `
@@ -666,9 +675,12 @@ export async function sendAuctionCancelledEmail(
   await send(seller.email, `Auction cancelled — "${auction.title}"`, base('Auction cancelled', sellerBody));
 
   for (const bidder of opts.bidders) {
+    const outcome = bidder.deposit
+      ? `${bidder.hadBid ? 'Your bid is void. ' : ''}${depositOnItsWay(bidder.deposit)}`
+      : 'Your bid is void and nothing has been charged.';
     const bidderBody = `
-      ${h1('An auction you bid on was cancelled')}
-      ${p(`Hi ${bidder.name}, an administrator has cancelled this auction. Your bid is void and nothing has been charged.`)}
+      ${h1(`An auction you ${bidder.hadBid ? 'bid on' : 'paid a deposit for'} was cancelled`)}
+      ${p(`Hi ${bidder.name}, ${opts.cancelledByAdmin ? 'an administrator' : 'the seller'} has cancelled this auction. ${outcome}`)}
       ${divider()}
       <table width="100%" cellpadding="0" cellspacing="0">
         ${infoRow('Item', auction.title)}
@@ -685,10 +697,13 @@ export async function sendAuctionCancelledEmail(
 export async function sendPaymentDeadlineVoidedEmail(
   buyer: { email: string; name: string },
   seller: { email: string; name: string },
-  auction: { title: string; finalAmount: number },
+  /** The winner's deposit was either sent back or kept; both null when there was none. */
+  auction: { title: string; finalAmount: number; returned: ReturningDeposit | null; forfeited: ForfeitedDeposit | null },
 ): Promise<void> {
   if (!(await alertsEnabled())) return;
   const pkr = `PKR ${auction.finalAmount.toLocaleString()}`;
+  const { returned, forfeited } = auction;
+  const deposit = returned?.amount ?? forfeited?.deposit ?? 0;
 
   await send(buyer.email, `Payment window expired — "${auction.title}"`, base('Sale cancelled', `
     ${h1('This sale has been cancelled')}
@@ -696,9 +711,12 @@ export async function sendPaymentDeadlineVoidedEmail(
     ${divider()}
     <table width="100%" cellpadding="0" cellspacing="0">
       ${infoRow('Item', auction.title)}
-      ${infoRow('Amount owed', pkr)}
+      ${deposit > 0 ? infoRow('Price', pkr) + infoRow('Deposit paid earlier', `PKR ${deposit.toLocaleString()}`) : ''}
+      ${infoRow('Amount owed', `PKR ${(auction.finalAmount - deposit).toLocaleString()}`)}
       ${infoRow('Result', 'Sale cancelled — not paid in time')}
     </table>
+    ${forfeited ? divider() + p(forfeitedBuyerMessage(auction.title, forfeited)) : ''}
+    ${returned ? divider() + p(depositReturningMessage(auction.title, returned)) : ''}
   `));
 
   await send(seller.email, `Buyer didn't pay in time — "${auction.title}"`, base('Sale cancelled', `
@@ -710,6 +728,7 @@ export async function sendPaymentDeadlineVoidedEmail(
       ${infoRow('Winning bid', pkr)}
     </table>
     ${divider()}
+    ${forfeited ? p(forfeitedSellerMessage(auction.title, forfeited)) : ''}
     ${p("You can offer the item to the next-highest bidder at their own bid, or relist it, from My Items.")}
   `));
 }
@@ -763,7 +782,7 @@ export async function sendBidPlacedEmail(
 export async function sendPaymentCompletedEmail(
   winner: { email: string; name: string },
   seller: { email: string; name: string },
-  details: { auctionTitle: string; finalAmount: number; deliveryAddress: string; deliveryPhone: string },
+  details: { auctionTitle: string; finalAmount: number; depositApplied: number; deliveryAddress: string; deliveryPhone: string },
 ): Promise<void> {
   if (!(await alertsEnabled())) return;
   const pkr = (n: number) => `PKR ${n.toLocaleString()}`;
@@ -774,7 +793,8 @@ export async function sendPaymentCompletedEmail(
     ${divider()}
     <table width="100%" cellpadding="0" cellspacing="0">
       ${infoRow('Item', details.auctionTitle)}
-      ${infoRow('Amount paid', pkr(details.finalAmount))}
+      ${details.depositApplied > 0 ? infoRow('Price', pkr(details.finalAmount)) + infoRow('Deposit paid earlier', pkr(details.depositApplied)) : ''}
+      ${infoRow('Amount paid', pkr(details.finalAmount - details.depositApplied))}
       ${infoRow('Seller', seller.name)}
     </table>
     ${divider()}
@@ -890,11 +910,17 @@ export async function sendNotShippedReportedEmail(
  * view (refund-summary.ts) never carries paidTo or expectedArrival, so "Back to" and "Expected"
  * cannot appear for the seller.
  */
-function refundRows(auctionTitle: string, v: RefundSummaryView): string {
+function refundRows(auctionTitle: string, v: RefundSummaryView, buyersDeposit: ReturningDeposit | null = null): string {
+  const pkr = (n: number) => `PKR ${n.toLocaleString()}`;
+  // The buyer's deposit goes back another way than the rest, so they see two sums. The seller sees the
+  // total, and never which way anything went.
   const rows: Array<[string, string | undefined]> = [
     ['Item', auctionTitle],
-    ['Refunded', `PKR ${v.amount.toLocaleString()}`],
+    ['Refunded', pkr(v.amount - (buyersDeposit?.amount ?? 0))],
     ['Back to', v.paidTo],
+    buyersDeposit
+      ? ['Deposit', `${pkr(buyersDeposit.amount)}, ${depositRefundWay(buyersDeposit.cardHint)}`]
+      : ['Deposit included', v.depositAmount ? pkr(v.depositAmount) : undefined],
     ['Why', v.reasonText],
     ['Note', v.note],
     ['Decided by', v.refundedBy ? decidedByText(v.refundedBy) : undefined],
@@ -917,6 +943,8 @@ export async function sendSaleRefundedEmail(
     /** The refunded sale. Each side's wording is made here from it (refund-summary.ts), so the
      * buyer's view, with where the money went, can never be handed to the seller. */
     sale: PresentableSale;
+    /** The buyer's deposit, if it is going back too. */
+    deposit: ReturningDeposit | null;
   },
 ): Promise<void> {
   if (!(await alertsEnabled())) return;
@@ -927,7 +955,7 @@ export async function sendSaleRefundedEmail(
     ${h1('Your purchase has been refunded')}
     ${p(`Hi ${buyer.name}, your purchase of "${details.auctionTitle}" has been refunded. Here is where the money went and why.`)}
     ${divider()}
-    ${buyerRefund ? refundRows(details.auctionTitle, buyerRefund) : ''}
+    ${buyerRefund ? refundRows(details.auctionTitle, buyerRefund, details.deposit) : ''}
   `));
 
   // A seller who refunded the sale themselves needs no e-mail telling them so.
@@ -949,6 +977,8 @@ export async function sendDisputeResolvedEmail(
     note: string;
     /** Present when REFUNDED: the refunded sale, worded per side here (refund-summary.ts). */
     sale?: PresentableSale;
+    /** The buyer's deposit, if it is going back too. */
+    deposit?: ReturningDeposit | null;
   },
 ): Promise<void> {
   if (!(await alertsEnabled())) return;
@@ -963,7 +993,7 @@ export async function sendDisputeResolvedEmail(
     ${divider()}
     ${p(refunded ? 'Your payment has been refunded.' : 'The seller\'s payout has been released — the item was found to have been delivered as described.')}
     ${notePara(buyerRefund)}
-    ${buyerRefund ? `${divider()}${refundRows(details.auctionTitle, buyerRefund)}` : ''}
+    ${buyerRefund ? `${divider()}${refundRows(details.auctionTitle, buyerRefund, details.deposit)}` : ''}
   `;
   const sellerBody = `
     ${h1('Dispute resolved')}

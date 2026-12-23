@@ -488,7 +488,10 @@ export const PaymentInfoDto = z
  */
 export const RefundSummaryDto = z
   .object({
+    /** Everything that goes back, the deposit included. */
     amount: z.number().int(),
+    /** The part of `amount` that is the buyer's deposit, when there was one: it goes back through Safepay, and `paidTo` is about the rest. */
+    depositAmount: z.number().int().optional(),
     reason: RefundReason.optional(),
     /** The reason in plain words, worded for the viewer. */
     reasonText: z.string().optional(),
@@ -517,6 +520,12 @@ export const WonTransactionDto = z
     /** The seller's phone, only once the sale is paid and only if they gave one. */
     sellerPhone: z.string().optional(),
     finalAmount: z.number().int(),
+    /** The part of `finalAmount` this buyer's deposit covers; 0 without one. */
+    depositApplied: z.number().int(),
+    /** What they pay besides it: `finalAmount` less `depositApplied`. */
+    amountDue: z.number().int(),
+    /** When an unpaid sale is cancelled, and its deposit kept. Absent once it is paid or over. */
+    paymentDueAt: isoDateTime.optional(),
     status: TransactionStatus,
     /**
      * Why the most recent payment attempt failed, absent when none has.
@@ -587,7 +596,9 @@ export const PaginatedSellerSales = z
   .object({ items: z.array(SellerSaleDto), nextCursor: z.string().nullable() })
   .meta({ id: 'PaginatedSellerSales' });
 
-/** GET /payments/earnings — a seller's dummy-ledger balance and the sales that built it. */
+export const LedgerEntryKind = z.enum(['SALE', 'FORFEITED_DEPOSIT']).meta({ id: 'LedgerEntryKind' });
+
+/** GET /payments/earnings — a seller's dummy-ledger balance and the credits that built it. */
 export const EarningsDto = z
   .object({
     ledgerBalance: z.number().int(),
@@ -595,7 +606,11 @@ export const EarningsDto = z
       z.object({
         transactionId: z.string(),
         auctionTitle: z.string(),
+        /** SALE: a delivered sale. FORFEITED_DEPOSIT: the seller's part of the deposit of a winner who did not pay. */
+        kind: LedgerEntryKind,
         amount: z.number().int(),
+        /** What BidVault kept, on top of `amount`; 0 on a sale. */
+        platformShare: z.number().int(),
         createdAt: isoDateTime,
       }),
     ),
@@ -617,6 +632,12 @@ export const InvoiceDto = z
     /** Only once the sale is paid and only if the seller gave one. */
     sellerPhone: z.string().optional(),
     amount: z.number().int(),
+    /** The part of `amount` the buyer's deposit covers; 0 without one. */
+    depositApplied: z.number().int(),
+    /** What the buyer pays besides it: `amount` less `depositApplied`. */
+    amountDue: z.number().int(),
+    /** When an unpaid sale is cancelled, and its deposit kept. Absent once it is paid or over. */
+    paymentDueAt: isoDateTime.optional(),
     status: TransactionStatus,
     paymentReference: z.string().optional(),
     deliveryAddress: z.string().optional(),
@@ -682,6 +703,23 @@ export const AdminTransactionDto = z
     payment: PaymentInfoDto.optional(),
   })
   .meta({ id: 'AdminTransaction' });
+
+/** A bidder's deposit payment the worker could not send back (GET /admin/deposit-returns). */
+export const StuckDepositReturnDto = z
+  .object({
+    paymentId: z.string(),
+    auctionId: z.string(),
+    auctionTitle: z.string(),
+    bidderName: z.string(),
+    /** The deposit that was asked for. When Safepay took another sum, `lastError` says which. */
+    amount: z.number().int(),
+    /** Safepay's own name for the payment, to find it in their dashboard. */
+    tracker: z.string(),
+    tries: z.number().int(),
+    lastError: z.string().nullable(),
+    createdAt: isoDateTime,
+  })
+  .meta({ id: 'StuckDepositReturn' });
 
 /** A row in GET /admin/users — the directory the C2 suspend/reinstate and BV-018 anonymize
  * routes act on. Cursor-paginated (see PaginatedAdminUsersDto) since the user population,

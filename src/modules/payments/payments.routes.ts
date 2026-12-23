@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { z } from 'zod';
-import type { Prisma, TransactionStatus } from '@prisma/client';
+import type { DepositStatus, Prisma, TransactionStatus } from '@prisma/client';
 import { prisma } from '../../db/prisma.js';
 import { asyncHandler } from '../../utils/async-handler.js';
 import { fail, ok } from '../../utils/response.js';
@@ -34,6 +34,7 @@ import {
 import { offerToNextBidder, relistFromVoidedTransaction } from '../../services/auction-control.service.js';
 import { safepayConfig } from '../../config/safepay.js';
 import { settleDepositPayment } from '../../services/deposit.service.js';
+import { wayBack } from '../../services/deposit-texts.js';
 import { readWebhook } from '../../services/safepay.service.js';
 
 const router = Router();
@@ -99,6 +100,9 @@ router.get(
       // The phone the seller gave is private until the buyer has paid for this item.
       sellerPhone: REVENUE_STATUSES.includes(tx.status) ? (tx.seller.sellerPhone ?? undefined) : undefined,
       finalAmount: tx.finalAmount,
+      depositApplied: tx.depositApplied,
+      amountDue: tx.finalAmount - tx.depositApplied,
+      paymentDueAt: paymentDueAtOf(tx),
       status: tx.status,
       // Why the last attempt failed, if one did. Published rather than left in the database:
       // a buyer whose card was declined needs to know it was declined and can be retried,
@@ -169,7 +173,9 @@ router.get(
       entries: entries.map((e) => ({
         transactionId: e.transactionId,
         auctionTitle: e.transaction.auction.title,
+        kind: e.kind,
         amount: e.amount,
+        platformShare: e.platformShare,
         createdAt: e.createdAt.toISOString(),
       })),
     });
@@ -237,6 +243,19 @@ router.get(
   }),
 );
 
+/** When an unpaid sale runs out of time. Nothing once it is paid or over. */
+const paymentDueAtOf = (sale: { status: TransactionStatus; paymentDueAt: Date | null }) =>
+  PAYABLE_STATUSES.includes(sale.status) ? sale.paymentDueAt?.toISOString() : undefined;
+
+/** What a removed item cost its winner: nothing, unless a deposit was kept before the removal. */
+function removedItemEnding(deposit: { status: DepositStatus; payments: Array<{ cardHint: string | null }> } | null): string {
+  if (!deposit || deposit.status === 'PENDING') return ' Nothing has been charged.';
+  const back = wayBack(deposit.payments[0]?.cardHint ?? null);
+  if (deposit.status === 'RETURNING') return ` Your deposit is on its way back ${back}.`;
+  if (deposit.status === 'RETURNED') return ` Your deposit has gone back ${back}.`;
+  return '';
+}
+
 // The dummy gateway resolves synchronously in the same request — no client secret, no
 // webhook, no separate confirm step. Those existed only because a real processor's own UI had
 // to run in the buyer's browser first; this app decides the outcome itself.
@@ -283,10 +302,6 @@ router.post(
       if (PAID_STATUSES.includes(row.status)) {
         return { kind: 'already-paid' as const };
       }
-      if (!PAYABLE_STATUSES.includes(row.status)) {
-        return { kind: 'not-payable' as const };
-      }
-
       // An item an admin removed (counterfeit, stolen, prohibited) is not sold, whatever state its
       // sale is in. Read under a share lock, taken after the sale's row lock as every other path
       // does (takedown, offer, relist: sale first, then listing): a takedown committing while this
@@ -297,7 +312,15 @@ router.post(
         FOR SHARE OF l
       `;
       if (listing?.status === 'REMOVED') {
-        return { kind: 'removed' as const };
+        const deposit = await dbTx.auctionDeposit.findUnique({
+          where: { auctionId_bidderId: { auctionId: row.auctionId, bidderId: winnerId } },
+          select: { status: true, payments: { where: { status: 'PAID' }, orderBy: { paidAt: 'asc' }, take: 1, select: { cardHint: true } } },
+        });
+        return { kind: 'removed' as const, deposit };
+      }
+      // After the removal, which says more: a takedown voids the sale it finds waiting.
+      if (!PAYABLE_STATUSES.includes(row.status)) {
+        return { kind: 'not-payable' as const };
       }
 
       const result = charge(chargeInput);
@@ -347,7 +370,7 @@ router.post(
     if (outcome.kind === 'already-paid') { fail(res, 'This purchase has already been paid for.', 409); return; }
     if (outcome.kind === 'not-payable') { fail(res, 'This purchase can no longer be paid.', 409); return; }
     if (outcome.kind === 'removed') {
-      fail(res, 'BidVault removed this item, so it can no longer be paid for. Nothing has been charged.', 409);
+      fail(res, `BidVault removed this item, so it can no longer be paid for.${removedItemEnding(outcome.deposit)}`, 409);
       return;
     }
 
@@ -364,6 +387,7 @@ router.post(
       {
         auctionTitle: outcome.full.auction.title,
         finalAmount: outcome.full.finalAmount,
+        depositApplied: outcome.full.depositApplied,
         deliveryAddress: outcome.full.deliveryAddress!,
         deliveryPhone: outcome.full.deliveryPhone!,
       },
@@ -587,6 +611,9 @@ router.get(
       sellerEmail: tx.seller.email,
       sellerPhone: REVENUE_STATUSES.includes(tx.status) ? (tx.seller.sellerPhone ?? undefined) : undefined,
       amount: tx.finalAmount,
+      depositApplied: tx.depositApplied,
+      amountDue: tx.finalAmount - tx.depositApplied,
+      paymentDueAt: paymentDueAtOf(tx),
       status: tx.status,
       paymentReference: tx.paymentReference ?? undefined,
       deliveryAddress: tx.deliveryAddress ?? undefined,

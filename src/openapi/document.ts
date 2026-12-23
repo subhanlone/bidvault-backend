@@ -477,7 +477,15 @@ const documentInput = {
     // DEPOSIT_RETURNING, DEPOSIT_RETURNED, DEPOSIT_FORFEITED and DEPOSIT_NEEDS_ADMIN (an open set).
     // Behaviour: on an auction with a depositAmount, POST /auctions/{auctionId}/bids answers 403 with
     // code deposit-required until it is paid. No auction has one while Safepay is not configured.
-    version: '14.5.0',
+    //
+    // 14.6.0, 2026-12-24, minor (additive): what becomes of a deposit. New, for admins: GET
+    // /admin/deposit-returns, POST /admin/deposit-returns/{paymentId}/retry and .../mark-done.
+    // WonTransaction and Invoice gain required depositApplied and amountDue, and an optional
+    // paymentDueAt while the sale is unpaid; Earnings entries gain
+    // required kind (LedgerEntryKind) and platformShare (all informational for oasdiff).
+    // RefundSummary gains an optional depositAmount; its amount is still the total. Behaviour: paying
+    // for a sale whose item was removed now says so (409, as before) also after the removal voided it.
+    version: '14.6.0',
     description:
       'Auction platform API. Generated from the Zod schemas the server actually validates ' +
       'and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\n' +
@@ -1799,6 +1807,50 @@ const documentInput = {
           200: okBody(z.array(S.AdminTransactionDto), 'Paid sales not shipped in time'),
           401: unauthorized,
           403: forbidden,
+        },
+      },
+    },
+    '/admin/deposit-returns': {
+      get: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Bidder deposits that could not be sent back and need an admin, oldest first',
+        responses: {
+          200: okBody(z.object({ items: z.array(S.StuckDepositReturnDto) }), 'Returns that need an admin'),
+          401: unauthorized,
+          403: forbidden,
+        },
+      },
+    },
+    '/admin/deposit-returns/{paymentId}/retry': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Puts a stuck deposit return back in line; the worker tries it within a minute. Audited',
+        requestParams: { path: z.object({ paymentId: z.string() }) },
+        responses: {
+          200: okBody(z.object({ paymentId: z.string(), status: z.literal('PENDING') }), 'Back in line'),
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('This return does not need an admin'),
+        },
+      },
+    },
+    '/admin/deposit-returns/{paymentId}/mark-done': {
+      post: {
+        tags: ['Admin'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Records that the admin returned a stuck deposit by hand, and tells the bidder. Audited',
+        requestParams: { path: z.object({ paymentId: z.string() }) },
+        requestBody: jsonRequest(R.markDepositReturnDoneSchema),
+        responses: {
+          200: okBody(z.object({ paymentId: z.string(), status: z.literal('DONE') }), 'Recorded as returned'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('This return does not need an admin'),
         },
       },
     },

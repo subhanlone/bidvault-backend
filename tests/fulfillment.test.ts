@@ -113,7 +113,7 @@ describe('confirmDelivery', () => {
     // seedWorld's transaction is PKR 8,000.
     expect(await ledgerBalance(w.seller.id)).toBe(before + 8_000);
 
-    const entry = await prisma.ledgerEntry.findUniqueOrThrow({ where: { transactionId: w.transactionId } });
+    const entry = await prisma.ledgerEntry.findUniqueOrThrow({ where: { transactionId_kind: { transactionId: w.transactionId, kind: 'SALE' } } });
     expect(entry.sellerId).toBe(w.seller.id);
     expect(entry.amount).toBe(8_000);
   });
@@ -196,7 +196,7 @@ describe('resolveDispute', () => {
 
     expect((await reload(w.transactionId)).status).toBe('REFUNDED');
     expect(await ledgerBalance(w.seller.id)).toBe(before);
-    expect(await prisma.ledgerEntry.findUnique({ where: { transactionId: w.transactionId } })).toBeNull();
+    expect(await prisma.ledgerEntry.count({ where: { transactionId: w.transactionId } })).toBe(0);
 
     const resolved = await prisma.dispute.findUniqueOrThrow({ where: { id: dispute.id } });
     expect(resolved.status).toBe('RESOLVED_REFUNDED');

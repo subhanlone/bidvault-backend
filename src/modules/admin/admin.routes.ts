@@ -19,6 +19,7 @@ import {
   revokeSellerSchema,
   setSellerLimitSchema,
   takedownListingSchema,
+  markDepositReturnDoneSchema,
 } from '../../openapi/requests.js';
 import { checkAccountDeletable, anonymizeUser, isAnonymized } from '../../services/account.service.js';
 import { restoreSeller, revokeSeller, sellerStatusOf, setSellerLimit } from '../../services/seller-admin.service.js';
@@ -30,6 +31,8 @@ import {
   shipByAtOf,
   REVENUE_STATUSES,
 } from '../../services/fulfillment.service.js';
+import { returnAppliedDeposit } from '../../services/deposit-outcome.service.js';
+import { listStuckReturns, markReturnDone, retryReturn, type AdminReturnResult } from '../../services/deposit-return.service.js';
 import { getPlatformSettings } from '../../services/settings.service.js';
 import {
   cancelAuction,
@@ -266,10 +269,12 @@ router.post(
       if (!row) return { kind: 'not-found' as const };
       if (row.status !== 'PENDING') return { kind: 'not-pending' as const };
 
-      await tx.auctionTransaction.update({
+      const { auctionId, winnerId, auction } = await tx.auctionTransaction.update({
         where: { id: row.id },
         data: { status: 'VOIDED', lastPaymentError: null },
+        select: { auctionId: true, winnerId: true, auction: { select: { title: true } } },
       });
+      await returnAppliedDeposit(tx, { auctionId, winnerId, title: auction.title }, new Date());
 
       await tx.auditLog.create({
         data: {
@@ -366,6 +371,50 @@ router.post(
       return;
     }
     ok(res, { transactionId, status: 'REFUNDED' });
+  }),
+);
+
+// Bidder deposits the worker could not send back: see them, try again, or record that they were
+// returned by hand. The rules live in deposit-return.service.ts.
+const RETURN_ERROR_STATUS: Record<Exclude<AdminReturnResult['kind'], 'ok'>, [string, number]> = {
+  'not-found': ['Deposit payment not found.', 404],
+  'wrong-state': ['This return does not need an admin. Refresh the list.', 409],
+};
+
+router.get(
+  '/deposit-returns',
+  requireAuth(['ADMIN']),
+  asyncHandler(async (_req, res) => {
+    ok(res, { items: await listStuckReturns() });
+  }),
+);
+
+router.post(
+  '/deposit-returns/:paymentId/retry',
+  requireAuth(['ADMIN']),
+  asyncHandler(async (req, res) => {
+    const { paymentId } = req.params;
+    const result = await retryReturn(paymentId, req.auth!.userId);
+    if (result.kind !== 'ok') {
+      fail(res, ...RETURN_ERROR_STATUS[result.kind]);
+      return;
+    }
+    ok(res, { paymentId, status: 'PENDING' });
+  }),
+);
+
+router.post(
+  '/deposit-returns/:paymentId/mark-done',
+  requireAuth(['ADMIN']),
+  validateBody(markDepositReturnDoneSchema),
+  asyncHandler<z.infer<typeof markDepositReturnDoneSchema>>(async (req, res) => {
+    const { paymentId } = req.params;
+    const result = await markReturnDone(paymentId, req.auth!.userId, req.body.note);
+    if (result.kind !== 'ok') {
+      fail(res, ...RETURN_ERROR_STATUS[result.kind]);
+      return;
+    }
+    ok(res, { paymentId, status: 'DONE' });
   }),
 );
 

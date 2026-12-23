@@ -12,6 +12,7 @@ const { redisConnection } = await import('../src/infra/redis.js');
 const { SafepayTrackerMissingError, SafepayUnavailableError } = await import('../src/services/safepay.service.js');
 const { confirmDeposit, settleDepositPayment, sweepOpenDepositPayments, viewerDeposit } = await import('../src/services/deposit.service.js');
 const { cancelAuction } = await import('../src/services/auction-control.service.js');
+const { closeAuction } = await import('../src/workers/close-auction.js');
 const { seedWorld } = await import('./helpers/world.js');
 const { givenDepositAuction, givenHeldDeposit, givenOpenDeposit } = await import('./helpers/deposit.js');
 
@@ -39,6 +40,17 @@ const payment = (id: string) => prisma.safepayPayment.findUniqueOrThrow({ where:
 const notices = (type: 'DEPOSIT_RETURNING' | 'DEPOSIT_NEEDS_ADMIN') => prisma.notification.findMany({ where: { type } });
 
 describe('settleDepositPayment', () => {
+  it('paid at the very moment the auction ends: the money goes back, once, whichever comes first', async () => {
+    const { id } = await givenDepositAuction(w);
+    const open = await givenOpenDeposit(id, w.buyer.id);
+    trackers.set(open.tracker, PAID);
+    await Promise.all([closeAuction(id), settleDepositPayment(open.tracker)]);
+    // Noticed after the close it is late; noticed before, it was held and the close returned it.
+    expect(await deposit(open.depositId)).toMatchObject({ status: 'RETURNING' });
+    expect(await payment(open.paymentId)).toMatchObject({ status: 'PAID', refundStatus: 'PENDING', refundTries: 0 });
+    expect(await notices('DEPOSIT_RETURNING')).toHaveLength(1);
+  });
+
   it('paid while the auction runs: the deposit is held', async () => {
     const { id } = await givenDepositAuction(w);
     const open = await givenOpenDeposit(id, w.buyer.id);

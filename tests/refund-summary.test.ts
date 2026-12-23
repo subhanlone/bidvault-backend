@@ -9,6 +9,7 @@ import { paymentInfo, refundSummary, type PresentableSale } from '../src/service
 const base: PresentableSale = {
   status: 'COMPLETED',
   finalAmount: 30_000,
+  depositApplied: 0,
   paymentReference: 'PAY-abc123',
   paymentMethod: 'JAZZCASH',
   paymentAccountHint: '0300•••567',
@@ -101,6 +102,14 @@ describe('refundSummary', () => {
     expect(refundSummary(dispute, 'buyer')).toMatchObject({ reasonText: 'Your dispute was decided in your favour' });
     expect(refundSummary(dispute, 'seller')).toMatchObject({ reasonText: "The buyer's dispute was decided in their favour" });
     expect(refundSummary(dispute, 'admin')).toMatchObject({ reasonText: "The buyer's dispute was decided in their favour" });
+  });
+
+  it('says how much of the total was a deposit, to everyone, and nothing when there was none', () => {
+    const withDeposit = { ...refunded, depositApplied: 5_000 };
+    for (const viewer of ['buyer', 'seller', 'admin'] as const) {
+      expect(refundSummary(withDeposit, viewer)).toMatchObject({ amount: 30_000, depositAmount: 5_000 });
+      expect(refundSummary(refunded, viewer)).not.toHaveProperty('depositAmount');
+    }
   });
 
   it('leaves out the note of an automatic refund', () => {

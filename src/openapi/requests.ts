@@ -360,6 +360,11 @@ export const voidTransactionSchema = z
   .object({ reason: z.string().trim().min(3).max(500) })
   .meta({ id: 'VoidTransactionRequest' });
 
+// Bidder deposit: the admin returned the money by hand. How, for the audit log.
+export const markDepositReturnDoneSchema = z
+  .object({ note: z.string().trim().min(3).max(500) })
+  .meta({ id: 'MarkDepositReturnDoneRequest' });
+
 export const anonymizeUserSchema = z
   .object({ reason: z.string().trim().min(3).max(500) })
   .meta({ id: 'AnonymizeUserRequest' });

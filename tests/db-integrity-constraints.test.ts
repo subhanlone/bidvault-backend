@@ -322,6 +322,24 @@ describe('bidder deposits', () => {
     await expect(deposit()).rejects.toMatchObject({ code: 'P2002' });
   });
 
+  // 20261226120000_deposit_outcomes.
+  it('the deposit in a sale is never negative and always leaves something to pay', async () => {
+    const { finalAmount } = await prisma.auctionTransaction.findUniqueOrThrow({ where: { id: w.transactionId } });
+    const apply = (depositApplied: number) => prisma.auctionTransaction.update({ where: { id: w.transactionId }, data: { depositApplied } });
+    await expectRefusedBy(apply(-1), 'AuctionTransaction_depositApplied_check');
+    await expectRefusedBy(apply(finalAmount), 'AuctionTransaction_depositApplied_check');
+    await apply(finalAmount - 1);
+  });
+
+  it('a sale has one ledger entry of each kind, and the platform share is never negative', async () => {
+    const entry = (overrides: Record<string, unknown> = {}) =>
+      prisma.ledgerEntry.create({ data: { sellerId: w.seller.id, transactionId: w.transactionId, amount: 4_500, ...overrides } });
+    await expectRefusedBy(entry({ platformShare: -1 }), 'LedgerEntry_platformShare_check');
+    await entry();
+    await entry({ kind: 'FORFEITED_DEPOSIT', platformShare: 500 });
+    await expect(entry({ kind: 'FORFEITED_DEPOSIT' })).rejects.toMatchObject({ code: 'P2002' });
+  });
+
   it('a deposit has at most one OPEN payment, and any number of finished ones', async () => {
     const { id } = await deposit();
     await payment(id, { status: 'CLOSED' });

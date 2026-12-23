@@ -3,6 +3,7 @@ import { clientOrigins } from '../config/env.js';
 import { safepayConfig } from '../config/safepay.js';
 import { prisma } from '../db/prisma.js';
 import { notAnonymized } from './account.service.js';
+import { depositOnItsWay, pkr, wayBack } from './deposit-texts.js';
 import {
   createCheckoutUrl, createTracker, fetchTracker, SafepayRefusedError, SafepayTrackerMissingError, SafepayUnavailableError, toPaisa,
   type TrackerView,
@@ -29,8 +30,6 @@ const RECHECK_CLOSED_FOR_MS = 24 * 60 * 60 * 1000;
 const RECHECK_CLOSED_EVERY_MS = 60 * 60 * 1000;
 
 const SWEEP_BATCH = 50;
-
-const pkr = (n: number) => `PKR ${n.toLocaleString('en-US')}`;
 
 const isSafepayError = (err: unknown): err is Error => err instanceof SafepayUnavailableError || err instanceof SafepayRefusedError;
 
@@ -72,14 +71,15 @@ export async function startDepositCheckout(auctionId: string, bidderId: string):
   const deposit = await prisma.auctionDeposit.findUniqueOrThrow({ where: { auctionId_bidderId: key } });
   if (deposit.status !== 'PENDING') return { kind: 'already-paid' };
 
-  // Safepay took a sum we did not ask for. Until an admin has sorted it out, taking more is wrong.
-  const stuck = await prisma.safepayPayment.count({ where: { depositId: deposit.id, refundStatus: 'NEEDS_ADMIN' } });
+  // Safepay took a sum we did not ask for. Until it has gone back, taking more is wrong.
+  const stuck = await prisma.safepayPayment.count({ where: { depositId: deposit.id, refundStatus: { in: ['NEEDS_ADMIN', 'PENDING'] } } });
   if (stuck > 0) return { kind: 'needs-admin' };
 
   try {
-    // The latest one, closed or not. Has it been paid since? Then no second payment is opened.
+    // The latest one, closed or not. Has it been paid since? Then no second payment is opened. One
+    // that has been sent back is over.
     const last = await prisma.safepayPayment.findFirst({
-      where: { depositId: deposit.id },
+      where: { depositId: deposit.id, refundStatus: null },
       orderBy: { createdAt: 'desc' },
       select: { id: true, tracker: true, status: true },
     });
@@ -195,27 +195,26 @@ export async function settleDepositPayment(tracker: string): Promise<SettleResul
       return 'held';
     }
 
-    await queueReturn(tx, payment.id, now);
+    await queueReturns(tx, [payment.id], now);
     const late = deposit.status === 'PENDING';
     if (late) await tx.auctionDeposit.update({ where: { id: deposit.id }, data: { status: 'RETURNING' } });
-    const back = view.cardHint ? 'to your card' : 'to the way you paid';
     await tx.notification.create({
       data: {
         userId: deposit.bidderId,
         type: 'DEPOSIT_RETURNING',
         title: late ? 'Your deposit is on its way back' : 'Your second deposit payment is on its way back',
         message: late
-          ? `"${auction.title}" ended before your payment arrived. Your deposit of ${pkr(deposit.amount)} is on its way back ${back}.`
-          : `You paid the deposit for "${auction.title}" twice. The second ${pkr(deposit.amount)} is on its way back ${back}.`,
+          ? `"${auction.title}" ended before your payment arrived. ${depositOnItsWay({ amount: deposit.amount, cardHint: view.cardHint })}`
+          : `You paid the deposit for "${auction.title}" twice. The second ${pkr(deposit.amount)} is on its way back ${wayBack(view.cardHint)}.`,
       },
     });
     return 'returning';
   });
 }
 
-/** Puts a paid payment in line to be sent back. */
-export async function queueReturn(tx: Prisma.TransactionClient, paymentId: string, now: Date): Promise<void> {
-  await tx.safepayPayment.update({ where: { id: paymentId }, data: { refundStatus: 'PENDING', refundNextTryAt: now } });
+/** Puts paid payments in line to be sent back. */
+export async function queueReturns(tx: Prisma.TransactionClient, paymentIds: string[], now: Date): Promise<void> {
+  await tx.safepayPayment.updateMany({ where: { id: { in: paymentIds } }, data: { refundStatus: 'PENDING', refundNextTryAt: now } });
 }
 
 /** Safepay took a sum we never asked for. Nothing is credited, and a person decides what to do. */
@@ -234,15 +233,12 @@ async function reportMismatch(tx: Prisma.TransactionClient, payment: { id: strin
       message: 'Safepay reported a different amount from the deposit we asked for. BidVault is checking it. Please do not pay again.',
     },
   });
+  await notifyAdmins(tx, 'A deposit payment needs you', `${what} Nothing was credited; check it in the Safepay dashboard.`);
+}
+
+export async function notifyAdmins(tx: Prisma.TransactionClient, title: string, message: string): Promise<void> {
   const admins = await tx.user.findMany({ where: { role: 'ADMIN', status: 'ACTIVE', ...notAnonymized }, select: { id: true } });
-  await tx.notification.createMany({
-    data: admins.map((a) => ({
-      userId: a.id,
-      type: 'DEPOSIT_NEEDS_ADMIN' as const,
-      title: 'A deposit payment needs you',
-      message: `${what} Nothing was credited; check it in the Safepay dashboard.`,
-    })),
-  });
+  await tx.notification.createMany({ data: admins.map((a) => ({ userId: a.id, type: 'DEPOSIT_NEEDS_ADMIN' as const, title, message })) });
 }
 
 /** What the auction page asks after Safepay sends the bidder back: settle now, then what is stored. */

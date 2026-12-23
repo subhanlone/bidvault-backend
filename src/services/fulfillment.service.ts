@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import type { Prisma, RefundReason, TransactionStatus } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import { getPlatformSettings } from './settings.service.js';
+import { returnAppliedDeposit } from './deposit-outcome.service.js';
+import type { ReturningDeposit } from './deposit-texts.js';
 import { noteStandingChange, sellerStanding } from './seller-limit.service.js';
 import {
   dispatchEmail,
@@ -394,6 +396,7 @@ export async function resolveDispute(
 
     let refunds: ReturnType<typeof refundViews> | null = null;
     let refundedSale: PresentableSale | null = null;
+    let returnedDeposit: ReturningDeposit | null = null;
     if (resolution === 'REFUND') {
       // A pure status flip — a dispute is only reachable from SHIPPED, so no payout has ever
       // fired for this transaction, and the gateway never actually moved money to begin with.
@@ -406,6 +409,11 @@ export async function resolveDispute(
         select: PRESENTABLE_SELECT,
       });
       await noteStandingChange(tx, sale.sellerId, standingBefore);
+      returnedDeposit = await returnAppliedDeposit(
+        tx,
+        { auctionId: dispute.transaction.auctionId, winnerId: sale.winnerId, title: dispute.transaction.auction.title },
+        new Date(),
+      );
       refunds = refundViews(written);
       refundedSale = written;
     }
@@ -419,7 +427,7 @@ export async function resolveDispute(
                 userId: dispute.transaction.winnerId,
                 type: 'DISPUTE_RESOLVED',
                 title: 'Dispute resolved — refunded',
-                message: buyerRefundMessage(title, refunds.buyerRefund),
+                message: buyerRefundMessage(title, refunds.buyerRefund, returnedDeposit),
               },
               {
                 userId: dispute.transaction.sellerId,
@@ -450,6 +458,7 @@ export async function resolveDispute(
       seller: dispute.transaction.seller,
       payout,
       refundedSale,
+      returnedDeposit,
     };
   });
 
@@ -462,6 +471,7 @@ export async function resolveDispute(
         resolution: 'REFUNDED',
         note,
         sale: outcome.refundedSale,
+        deposit: outcome.returnedDeposit,
       }),
       `dispute-resolved-refunded (${outcome.transactionId})`,
     );
@@ -652,12 +662,15 @@ export type RefundedSale = {
   seller: { email: string; name: string };
   /** The row just written, for the e-mails, which word each side from it themselves. */
   sale: PresentableSale;
+  /** The buyer's deposit, if one counted toward the price and is going back with the rest. */
+  deposit: ReturningDeposit | null;
 };
 
 /** The row columns refund-summary.ts needs, selected wherever a refund is written. */
 const PRESENTABLE_SELECT = {
   status: true,
   finalAmount: true,
+  depositApplied: true,
   paymentReference: true,
   paymentMethod: true,
   paymentAccountHint: true,
@@ -696,6 +709,7 @@ export async function refundLockedSale(
     data: refundRecordData(reason, actor, new Date()),
     select: {
       ...PRESENTABLE_SELECT,
+      auctionId: true,
       winnerId: true,
       sellerId: true,
       auction: { select: { title: true } },
@@ -720,6 +734,7 @@ export async function refundLockedSale(
   // money went, why, who, when and the references for the buyer; never the buyer's account for
   // the seller.
   const title = sale.auction.title;
+  const deposit = await returnAppliedDeposit(tx, { auctionId: sale.auctionId, winnerId: sale.winnerId, title }, new Date());
   const { buyerRefund, sellerRefund } = refundViews(sale);
   const sellerNotice: Prisma.NotificationCreateManyInput = {
     userId: sale.sellerId,
@@ -733,7 +748,7 @@ export async function refundLockedSale(
         userId: sale.winnerId,
         type: 'SALE_REFUNDED',
         title: 'Purchase refunded',
-        message: buyerRefundMessage(title, buyerRefund),
+        message: buyerRefundMessage(title, buyerRefund, deposit),
       },
       ...(actor.by === 'seller' ? [] : [sellerNotice]),
     ],
@@ -741,7 +756,7 @@ export async function refundLockedSale(
 
   return {
     transactionId, auctionTitle: title, finalAmount: sale.finalAmount, buyer: sale.winner, seller: sale.seller,
-    sale,
+    sale, deposit,
   };
 }
 
@@ -752,6 +767,7 @@ export function announceRefund(refunded: RefundedSale, actor: RefundActor): void
       auctionTitle: refunded.auctionTitle,
       by: actor.by,
       sale: refunded.sale,
+      deposit: refunded.deposit,
     }),
     `sale-refunded (${refunded.transactionId})`,
   );

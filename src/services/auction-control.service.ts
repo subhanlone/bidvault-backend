@@ -2,6 +2,9 @@ import { Prisma } from '@prisma/client';
 import type { Server } from 'socket.io';
 import { prisma } from '../db/prisma.js';
 import { depositSnapshot } from '../config/deposit.js';
+import { forfeitAppliedDeposit, returnAppliedDeposit, settleDepositsAtEnd } from './deposit-outcome.service.js';
+import { depositOnItsWay, type ReturningDeposit } from './deposit-texts.js';
+import { sentence } from './refund-summary.js';
 import { getPlatformSettings, paymentDueAtFrom } from './settings.service.js';
 import { generateListingCode } from '../utils/listing-code.js';
 import { scheduleAuctionLifecycle, cancelScheduledJob } from '../queues/auction-lifecycle.queue.js';
@@ -42,7 +45,8 @@ export type CancelActor = { userId: string; isAdmin: boolean; reason: string };
 export type CancelledAuction = {
   title: string;
   seller: { id: string; email: string; name: string };
-  bidders: { id: string; email: string; name: string }[];
+  /** Everyone with a stake in it: who bid, and who paid a deposit and had not bid yet. */
+  bidders: { id: string; email: string; name: string; hadBid: boolean; deposit: ReturningDeposit | null }[];
 };
 
 /**
@@ -79,9 +83,15 @@ export async function cancelLockedAuction(
         distinct: ['buyerId'],
         include: { buyer: { select: { id: true, email: true, name: true } } },
       },
+      deposits: { where: { status: 'HELD' }, select: { bidder: { select: { id: true, email: true, name: true } } } },
     },
   });
-  const bidders = full.bids.map((b) => b.buyer!);
+  const { returning } = await settleDepositsAtEnd(tx, full, null, new Date());
+  const withBid = new Set(full.bids.map((b) => b.buyer!.id));
+  const bidders = [
+    ...full.bids.map((b) => b.buyer!),
+    ...full.deposits.map((d) => d.bidder).filter((u) => !withBid.has(u.id)),
+  ].map((u) => ({ ...u, hadBid: withBid.has(u.id), deposit: returning.get(u.id) ?? null }));
 
   await tx.notification.createMany({
     data: [
@@ -97,7 +107,9 @@ export async function cancelLockedAuction(
         userId: b.id,
         type: 'AUCTION_CANCELLED',
         title: 'Auction cancelled',
-        message: `The auction "${full.title}" you bid on was cancelled: ${actor.reason}`,
+        message:
+          `The auction "${full.title}" you ${b.hadBid ? 'bid on' : 'paid a deposit for'} was cancelled: ` +
+          (b.deposit ? `${sentence(actor.reason)} ${b.hadBid ? 'Your bid is void. ' : ''}${depositOnItsWay(b.deposit)}` : actor.reason),
       })),
     ],
   });
@@ -445,14 +457,23 @@ export async function voidOverduePayment(transactionId: string): Promise<VoidOve
     const full = await tx.auctionTransaction.findUniqueOrThrow({
       where: { id: row.id },
       select: {
+        id: true,
+        auctionId: true,
+        winnerId: true,
+        sellerId: true,
         finalAmount: true,
         auction: { select: { title: true } },
-        winner: { select: { email: true, name: true } },
+        winner: { select: { email: true, name: true, status: true } },
         seller: { select: { email: true, name: true } },
       },
     });
+    // Not paying costs the winner their deposit, unless we had suspended them: they could not sign in to pay.
+    const sale = { ...full, title: full.auction.title };
+    const suspended = full.winner.status === 'SUSPENDED';
+    const returned = suspended ? await returnAppliedDeposit(tx, sale, new Date()) : null;
+    const forfeited = suspended ? null : await forfeitAppliedDeposit(tx, sale);
 
-    return { kind: 'ok' as const, ...full };
+    return { kind: 'ok' as const, ...full, returned, forfeited };
   });
 
   if (outcome.kind !== 'ok') return { kind: outcome.kind };
@@ -461,7 +482,7 @@ export async function voidOverduePayment(transactionId: string): Promise<VoidOve
     sendPaymentDeadlineVoidedEmail(
       outcome.winner,
       outcome.seller,
-      { title: outcome.auction.title, finalAmount: outcome.finalAmount },
+      { title: outcome.auction.title, finalAmount: outcome.finalAmount, returned: outcome.returned, forfeited: outcome.forfeited },
     ),
     `payment-deadline-voided (${transactionId})`,
   );
@@ -540,9 +561,10 @@ async function isOriginalListingRemoved(tx: Prisma.TransactionClient, listingId:
 /**
  * Re-targets the same transaction row at the next-highest bidder, at their own last bid — not
  * a new row, because AuctionTransaction.auctionId is @@unique (one transaction slot per
- * auction, ever). The defaulting winner's row already occupies that slot; nothing about it
- * (review/dispute/ledgerEntry) can exist yet, since none of those are reachable before a
- * transaction is ever paid, so re-pointing it at someone else is safe.
+ * auction, ever). The defaulting winner's row already occupies that slot. It has no review, dispute
+ * or SALE ledger entry yet, since none of those are reachable before a transaction is ever paid, so
+ * re-pointing it at someone else is safe. A FORFEITED_DEPOSIT entry can exist and stays: the seller
+ * was really paid it.
  *
  * The row is re-targeted in place, which overwrites winnerId, so the people it has already been
  * taken away from are kept in TransactionPreviousWinner and never offered it again. A sale whose item has
@@ -591,6 +613,9 @@ export async function offerToNextBidder(
       data: {
         winnerId: nextBid.buyerId,
         finalAmount: nextBid.amount,
+        // The last winner's deposit, whatever became of it, was never this buyer's. Their own went back
+        // when the auction ended, so they owe their whole bid.
+        depositApplied: 0,
         status: 'PENDING',
         // A new buyer, a new deadline: createdAt is the sale's own date and stays where it is.
         paymentDueAt: paymentDueAtFrom(new Date(), paymentDeadlineHours),
@@ -860,12 +885,13 @@ export async function takedownListing(
           metadata: { reason: `Listing removed: ${reason}` },
         },
       });
+      const deposit = await returnAppliedDeposit(tx, { auctionId: auction!.id, winnerId: openSale.winnerId, title: listing.title }, new Date());
       await tx.notification.create({
         data: {
           userId: openSale.winnerId,
           type: 'AUCTION_CANCELLED',
           title: 'Sale cancelled',
-          message: `BidVault removed "${listing.title}", so this sale is cancelled. Nothing is owed and nothing was charged.`,
+          message: `BidVault removed "${listing.title}", so this sale is cancelled. ${deposit ? `Nothing more is owed. ${depositOnItsWay(deposit)}` : 'Nothing is owed and nothing was charged.'}`,
         },
       });
     }
