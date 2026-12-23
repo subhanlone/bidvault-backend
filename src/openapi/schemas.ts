@@ -524,6 +524,8 @@ export const WonTransactionDto = z
     depositApplied: z.number().int(),
     /** What they pay besides it: `finalAmount` less `depositApplied`. */
     amountDue: z.number().int(),
+    /** When an unpaid sale is cancelled, and its deposit kept. Absent once it is paid or over. */
+    paymentDueAt: isoDateTime.optional(),
     status: TransactionStatus,
     /**
      * Why the most recent payment attempt failed, absent when none has.
@@ -594,9 +596,9 @@ export const PaginatedSellerSales = z
   .object({ items: z.array(SellerSaleDto), nextCursor: z.string().nullable() })
   .meta({ id: 'PaginatedSellerSales' });
 
-/** GET /payments/earnings — a seller's dummy-ledger balance and the sales that built it. */
 export const LedgerEntryKind = z.enum(['SALE', 'FORFEITED_DEPOSIT']).meta({ id: 'LedgerEntryKind' });
 
+/** GET /payments/earnings — a seller's dummy-ledger balance and the credits that built it. */
 export const EarningsDto = z
   .object({
     ledgerBalance: z.number().int(),
@@ -634,6 +636,8 @@ export const InvoiceDto = z
     depositApplied: z.number().int(),
     /** What the buyer pays besides it: `amount` less `depositApplied`. */
     amountDue: z.number().int(),
+    /** When an unpaid sale is cancelled, and its deposit kept. Absent once it is paid or over. */
+    paymentDueAt: isoDateTime.optional(),
     status: TransactionStatus,
     paymentReference: z.string().optional(),
     deliveryAddress: z.string().optional(),

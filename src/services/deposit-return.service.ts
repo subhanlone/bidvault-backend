@@ -50,7 +50,11 @@ async function sendBack(payment: SafepayPayment, tries: number): Promise<'done' 
   try {
     paisa = await refundInFull(payment.tracker);
   } catch (err) {
-    return recordFailure(payment, tries, err instanceof Error ? err.message : String(err));
+    // Before an admin is asked to send money by hand: the refund may have gone through and only its
+    // answer been lost. Earlier tries need no such look, because the next one starts with it.
+    const back = tries >= MAX_TRIES ? await fetchTracker(payment.tracker).catch(() => null) : null;
+    if (back?.state !== 'RETURNED') return recordFailure(payment, tries, err instanceof Error ? err.message : String(err));
+    paisa = back.amountPaisa;
   }
   await prisma.$transaction(async (tx) => {
     await finishReturn(tx, payment, 'PENDING', {}, (title) =>
@@ -76,18 +80,23 @@ async function refundInFull(tracker: string): Promise<number> {
 async function recordFailure(payment: SafepayPayment, tries: number, message: string): Promise<'retrying' | 'needsAdmin'> {
   console.error(`[deposit] return: payment ${payment.id}, try ${tries} of ${MAX_TRIES}: ${message}`);
   const givingUp = tries >= MAX_TRIES;
+  // A payment of the wrong amount was never counted as PAID. What is written on it says how much was
+  // really paid, and an admin sending it back by hand needs that more than the latest failure.
+  const wrongAmount = payment.status === 'PAID' ? null : payment.refundLastError;
   await prisma.$transaction(async (tx) => {
     const { count } = await tx.safepayPayment.updateMany({
       where: { id: payment.id, refundStatus: 'PENDING', refundTries: tries },
-      data: { refundLastError: message.slice(0, 300), ...(givingUp ? { refundStatus: 'NEEDS_ADMIN' as const, refundNextTryAt: null } : {}) },
+      data: { refundLastError: wrongAmount ?? message.slice(0, 300), ...(givingUp ? { refundStatus: 'NEEDS_ADMIN' as const, refundNextTryAt: null } : {}) },
     });
     if (count === 0 || !givingUp) return;
     const { auction } = await tx.auctionDeposit.findUniqueOrThrow({ where: { id: payment.depositId }, select: { auction: { select: { title: true } } } });
     await notifyAdmins(
       tx,
       'A deposit could not be sent back',
-      `A deposit of ${pkr(payment.amountPaisa / 100)} for "${auction.title}" could not be sent back after ${tries} tries ` +
-        `(Safepay payment ${payment.tracker}). Open Transactions to try again or to mark it done.`,
+      (wrongAmount
+        ? `${wrongAmount} It was for "${auction.title}" and could not be sent back after ${tries} tries. `
+        : `A deposit of ${pkr(payment.amountPaisa / 100)} for "${auction.title}" could not be sent back after ${tries} tries (Safepay payment ${payment.tracker}). `) +
+        'Check it in the Safepay dashboard before you send any money by hand, then try again or mark it done in Transactions.',
     );
   });
   return givingUp ? 'needsAdmin' : 'retrying';

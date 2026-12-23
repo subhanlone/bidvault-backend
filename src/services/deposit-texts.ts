@@ -17,6 +17,14 @@ export const wayBack = (cardHint: string | null) => (cardHint ? 'to your card' :
 /** Follows a sentence that already names the auction. */
 export const depositOnItsWay = (d: ReturningDeposit) => `Your deposit of ${pkr(d.amount)} is on its way back ${wayBack(d.cardHint)}.`;
 
+/** For a winner whose deposit counts toward the price: what is left, by when, and what is at stake. */
+export type WinnersDeposit = { deposit: number; amountDue: number; dueAt: Date };
+
+export const depositAtStake = (w: WinnersDeposit) => {
+  const by = w.dueAt.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Karachi' });
+  return `Your deposit of ${pkr(w.deposit)} counts toward the price. Pay the remaining ${pkr(w.amountDue)} by ${by}, or you lose the deposit.`;
+};
+
 export const depositReturningMessage = (title: string, d: ReturningDeposit) =>
   `Your deposit of ${pkr(d.amount)} for "${title}" is on its way back ${wayBack(d.cardHint)}.`;
 

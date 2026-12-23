@@ -102,6 +102,7 @@ router.get(
       finalAmount: tx.finalAmount,
       depositApplied: tx.depositApplied,
       amountDue: tx.finalAmount - tx.depositApplied,
+      paymentDueAt: paymentDueAtOf(tx),
       status: tx.status,
       // Why the last attempt failed, if one did. Published rather than left in the database:
       // a buyer whose card was declined needs to know it was declined and can be retried,
@@ -241,6 +242,10 @@ router.get(
     });
   }),
 );
+
+/** When an unpaid sale runs out of time. Nothing once it is paid or over. */
+const paymentDueAtOf = (sale: { status: TransactionStatus; paymentDueAt: Date | null }) =>
+  PAYABLE_STATUSES.includes(sale.status) ? sale.paymentDueAt?.toISOString() : undefined;
 
 /** What a removed item cost its winner: nothing, unless a deposit was kept before the removal. */
 function removedItemEnding(deposit: { status: DepositStatus; payments: Array<{ cardHint: string | null }> } | null): string {
@@ -608,6 +613,7 @@ router.get(
       amount: tx.finalAmount,
       depositApplied: tx.depositApplied,
       amountDue: tx.finalAmount - tx.depositApplied,
+      paymentDueAt: paymentDueAtOf(tx),
       status: tx.status,
       paymentReference: tx.paymentReference ?? undefined,
       deliveryAddress: tx.deliveryAddress ?? undefined,

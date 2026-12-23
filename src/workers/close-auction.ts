@@ -1,7 +1,7 @@
 import { AuctionStatus } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import { settleDepositsAtEnd } from '../services/deposit-outcome.service.js';
-import { depositOnItsWay } from '../services/deposit-texts.js';
+import { depositAtStake, depositOnItsWay, type WinnersDeposit } from '../services/deposit-texts.js';
 import { getPlatformSettings, paymentDueAtFrom } from '../services/settings.service.js';
 import { dispatchEmail, sendAuctionEndedEmail, sendReserveNotMetEmail } from '../services/email.service.js';
 
@@ -63,7 +63,7 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
     // a job already running when the cancel happens waits here on the row lock and then sees the
     // cancel. Closing it anyway turned a cancelled auction into a sale with a winner who owed money.
     if (!locked || locked.status !== 'ACTIVE') {
-      return { alreadyClosed: true, winningBid: null, notifyWinner: false, reserveMet: null, bidCount: 0, reservePrice: null, topBiddersDeposit: null };
+      return { alreadyClosed: true, winningBid: null, notifyWinner: false, reserveMet: null, bidCount: 0, reservePrice: null, topBiddersDeposit: null, winnersDeposit: null };
     }
 
     // BV-018: buyerId is nullable now (a deleted buyer's bid is anonymised in place, not
@@ -104,6 +104,7 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
     const topBiddersDeposit = winBid ? (returning.get(winBid.buyerId) ?? null) : null;
 
     let notifyWinner = true;
+    let winnersDeposit: WinnersDeposit | null = null;
     if (winBid && reserveMet === false) {
       // Bids were placed but the top one was under the floor. Both sides need telling: the
       // seller that it did not sell, and the top bidder that no invoice is coming. The bidder's
@@ -125,12 +126,16 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
         ],
       });
     } else if (winBid) {
-      // Respect the winner's notification preference for the in-app AUCTION_WON alert + win email.
+      const dueAt = paymentDueAtFrom(new Date(), paymentDeadlineHours);
+      if (applied > 0) winnersDeposit = { deposit: applied, amountDue: winBid.amount - applied, dueAt };
+
+      // Respect the winner's notification preference for the in-app AUCTION_WON alert + win email,
+      // unless a deposit is at stake: then not knowing about the deadline would cost them money.
       const winnerPrefs = await tx.user.findUnique({
         where: { id: winBid.buyerId },
         select: { notifyWins: true },
       });
-      notifyWinner = winnerPrefs?.notifyWins ?? true;
+      notifyWinner = winnersDeposit !== null || (winnerPrefs?.notifyWins ?? true);
 
       await tx.auctionTransaction.create({
         data: {
@@ -141,25 +146,26 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
           depositApplied: applied,
           status: 'PENDING',
           // The buyer's payment clock starts now; the payment sweep voids the sale if it runs out.
-          paymentDueAt: paymentDueAtFrom(new Date(), paymentDeadlineHours),
+          paymentDueAt: dueAt,
         },
       });
 
       if (notifyWinner) {
+        const next = winnersDeposit ? depositAtStake(winnersDeposit) : 'Complete your payment to claim it.';
         await tx.notification.create({
           data: {
             userId: winBid.buyerId,
             type: 'AUCTION_WON',
             title: 'You won the auction!',
             message: options.endedEarly
-              ? `The seller concluded "${auction.title}" early and your bid of PKR ${winBid.amount.toLocaleString()} won. Complete your payment to claim it.`
-              : `Congratulations! You won "${auction.title}" with a bid of PKR ${winBid.amount.toLocaleString()}. Complete your payment to claim it.`,
+              ? `The seller concluded "${auction.title}" early and your bid of PKR ${winBid.amount.toLocaleString()} won. ${next}`
+              : `Congratulations! You won "${auction.title}" with a bid of PKR ${winBid.amount.toLocaleString()}. ${next}`,
           },
         });
       }
     }
 
-    return { alreadyClosed: false, winningBid: winBid ?? null, notifyWinner, reserveMet, bidCount: locked.bidCount, reservePrice, topBiddersDeposit };
+    return { alreadyClosed: false, winningBid: winBid ?? null, notifyWinner, reserveMet, bidCount: locked.bidCount, reservePrice, topBiddersDeposit, winnersDeposit };
   });
 
   if (txResult.alreadyClosed) {
@@ -196,7 +202,7 @@ export async function closeAuction(auctionId: string, options: CloseOptions = {}
       { email: auction.seller.email, name: auction.seller.name },
       { title: auction.title, bidCount: txResult.bidCount },
       winningBid
-        ? { email: winningBid.buyer.email, name: winningBid.buyer.name, amount: winningBid.amount }
+        ? { email: winningBid.buyer.email, name: winningBid.buyer.name, amount: winningBid.amount, deposit: txResult.winnersDeposit }
         : null,
       txResult.notifyWinner,
     ),

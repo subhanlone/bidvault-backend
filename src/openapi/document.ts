@@ -480,7 +480,8 @@ const documentInput = {
     //
     // 14.6.0, 2026-12-24, minor (additive): what becomes of a deposit. New, for admins: GET
     // /admin/deposit-returns, POST /admin/deposit-returns/{paymentId}/retry and .../mark-done.
-    // WonTransaction and Invoice gain required depositApplied and amountDue; Earnings entries gain
+    // WonTransaction and Invoice gain required depositApplied and amountDue, and an optional
+    // paymentDueAt while the sale is unpaid; Earnings entries gain
     // required kind (LedgerEntryKind) and platformShare (all informational for oasdiff).
     // RefundSummary gains an optional depositAmount; its amount is still the total. Behaviour: paying
     // for a sale whose item was removed now says so (409, as before) also after the removal voided it.

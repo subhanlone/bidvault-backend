@@ -2,8 +2,8 @@ import { Resend } from 'resend';
 import { env } from '../config/env.js';
 import { OTP_EXPIRY_SECONDS } from '../config/otp.js';
 import {
-  depositOnItsWay, depositRefundWay, depositReturningMessage, forfeitedBuyerMessage, forfeitedSellerMessage,
-  type ForfeitedDeposit, type ReturningDeposit,
+  depositAtStake, depositOnItsWay, depositRefundWay, depositReturningMessage, forfeitedBuyerMessage, forfeitedSellerMessage,
+  type ForfeitedDeposit, type ReturningDeposit, type WinnersDeposit,
 } from './deposit-texts.js';
 import { getPlatformSettings } from './settings.service.js';
 import { decidedByText, refundDateText, refundSummary, type PresentableSale, type RefundSummaryView } from './refund-summary.js';
@@ -537,7 +537,7 @@ export async function sendListingTakenDownEmail(
 export async function sendAuctionEndedEmail(
   seller: { email: string; name: string },
   auction: { title: string; bidCount: number },
-  winner: { email: string; name: string; amount: number } | null,
+  winner: { email: string; name: string; amount: number; deposit: WinnersDeposit | null } | null,
   notifyWinner = true,
 ): Promise<void> {
   if (!(await alertsEnabled())) return;
@@ -578,6 +578,7 @@ export async function sendAuctionEndedEmail(
     const winnerBody = `
       ${h1('Congratulations — you won!')}
       ${p(`Hi ${winner.name}, you placed the winning bid on this auction. Complete your payment to claim the item.`)}
+      ${winner.deposit ? p(depositAtStake(winner.deposit)) : ''}
       ${divider()}
       <table width="100%" cellpadding="0" cellspacing="0">
         ${infoRow('Item', auction.title)}
@@ -647,9 +648,9 @@ export async function sendReserveNotMetEmail(
 }
 
 // B4/C4, Phase 6: one function for both cancel paths (seller withdrawing a bid-free auction,
-// admin stopping any auction) — `bidders` is empty for the seller path by construction (that
-// route only allows cancelling before a first bid lands), so the loop below is simply a no-op
-// there rather than needing its own branch.
+// admin stopping any auction). `bidders` is everyone who bid or has a deposit held. On the seller's
+// path nobody has bid (that route only allows cancelling before a first bid lands), so there it is
+// only those who had paid a deposit.
 export async function sendAuctionCancelledEmail(
   seller: { email: string; name: string },
   auction: { title: string },

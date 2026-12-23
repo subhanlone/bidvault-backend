@@ -102,6 +102,42 @@ describe('the reserve was not met', () => {
   });
 });
 
+describe('the winner', () => {
+  const win = async (deposit: boolean) => {
+    if (deposit) await givenHeldDeposit(auctionId, w.buyer.id);
+    await givenBid(w.buyer.id, 21_000);
+    await closeAuction(auctionId);
+    const sale = await prisma.auctionTransaction.findUniqueOrThrow({ where: { auctionId } });
+    const by = sale.paymentDueAt!.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Karachi' });
+    const notices = await prisma.notification.findMany({ where: { userId: w.buyer.id, type: 'AUCTION_WON', message: { contains: 'Deposit Probe' } } });
+    return { by, messages: notices.map((n) => n.message) };
+  };
+
+  it('is told what is left to pay, by when, and that the deposit is at stake', async () => {
+    const { by, messages: told } = await win(true);
+    const terms = `Your deposit of PKR 5,000 counts toward the price. Pay the remaining PKR 16,000 by ${by}, or you lose the deposit.`;
+    expect(told).toEqual([`Congratulations! You won "Deposit Probe" with a bid of PKR 21,000. ${terms}`]);
+    expect(await emailTo(w.buyer.email)).toContain(terms);
+  });
+
+  it('is told even with win alerts off, because staying silent would cost them the deposit', async () => {
+    await prisma.user.update({ where: { id: w.buyer.id }, data: { notifyWins: false } });
+    expect((await win(true)).messages).toHaveLength(1);
+    expect(await emailTo(w.buyer.email)).toContain('or you lose the deposit.');
+  });
+
+  it('without a deposit, reads as before, and win alerts off still means none', async () => {
+    expect((await win(false)).messages)
+      .toEqual(['Congratulations! You won "Deposit Probe" with a bid of PKR 21,000. Complete your payment to claim it.']);
+    expect(await emailTo(w.buyer.email)).not.toContain('lose the deposit');
+
+    auctionId = (await givenDepositAuction(w)).id;
+    await prisma.user.update({ where: { id: w.buyer.id }, data: { notifyWins: false } });
+    await prisma.notification.deleteMany();
+    expect((await win(false)).messages).toEqual([]);
+  });
+});
+
 describe('the auction was cancelled', () => {
   const byAdmin = () => cancelAuction(auctionId, { userId: w.admin.id, isAdmin: true, reason: 'Pricing error' });
 
@@ -270,6 +306,19 @@ describe('the API', () => {
     for (const token of [w.buyer.token, w.seller.token, w.admin.token]) {
       expect(await read<Sale>(`/payments/${saleId}/invoice`, token)).toMatchObject({ amount: 21_000, depositApplied: 5_000, amountDue: 16_000 });
     }
+  });
+
+  it('says when an unpaid sale must be paid, and stops once it is paid', async () => {
+    const saleId = await givenSale();
+    const { paymentDueAt } = await prisma.auctionTransaction.findUniqueOrThrow({ where: { id: saleId } });
+    type Due = { transactionId: string; paymentDueAt?: string };
+    const due = async () => [
+      (await read<Due[]>('/payments/my-wins', w.buyer.token)).find((s) => s.transactionId === saleId)!.paymentDueAt,
+      (await read<Due>(`/payments/${saleId}/invoice`, w.buyer.token)).paymentDueAt,
+    ];
+    expect(await due()).toEqual([paymentDueAt!.toISOString(), paymentDueAt!.toISOString()]);
+    await prisma.auctionTransaction.update({ where: { id: saleId }, data: { status: 'COMPLETED', paidAt: new Date() } });
+    expect(await due()).toEqual([undefined, undefined]);
   });
 
   it('says on Earnings what each credit was for, and what BidVault kept', async () => {

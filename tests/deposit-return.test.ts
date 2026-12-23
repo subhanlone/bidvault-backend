@@ -125,12 +125,23 @@ describe('a deposit on its way back', () => {
       expect(await payment()).toMatchObject({ refundStatus: 'NEEDS_ADMIN', refundTries: 6, refundLastError: 'Safepay: refunding a payment failed (400): no' });
       expect(await deposit()).toMatchObject({ status: 'RETURNING' });
       expect((await forAdmin()).map((n) => n.message)).toEqual([
-        `A deposit of PKR 5,000 for "Deposit Probe" could not be sent back after 6 tries (Safepay payment ${due.tracker}). Open Transactions to try again or to mark it done.`,
+        `A deposit of PKR 5,000 for "Deposit Probe" could not be sent back after 6 tries (Safepay payment ${due.tracker}). Check it in the Safepay dashboard before you send any money by hand, then try again or mark it done in Transactions.`,
       ]);
       expect(await processDueReturns(new Date(now.getTime() + minutes(10_000)))).toEqual({ done: 0, retrying: 0, needsAdmin: 0 });
     } finally {
       refundPayment.mockImplementation(() => Promise.resolve());
     }
+  });
+
+  it('is not handed to an admin when the last try went through and only its answer was lost', async () => {
+    await prisma.safepayPayment.update({ where: { id: due.paymentId }, data: { refundTries: 5 } });
+    refundPayment.mockImplementationOnce((tracker) => {
+      trackers.set(tracker, { ...PAID, state: 'RETURNED' });
+      return Promise.reject(new SafepayUnavailableError('timeout'));
+    });
+    expect(await processDueReturns()).toEqual({ done: 1, retrying: 0, needsAdmin: 0 });
+    expect(await deposit()).toMatchObject({ status: 'RETURNED' });
+    expect(await forAdmin()).toHaveLength(0);
   });
 
   it('is sent once and announced once when two sweeps overlap', async () => {
@@ -270,6 +281,20 @@ describe('a payment Safepay reported with the wrong amount', () => {
     expect((await returned(w.otherBuyer.id))[0].message).toContain('PKR 4,000');
     trackers.set(wrong.tracker, { ...PAID, amountPaisa: 400_000, state: 'RETURNED' });
     expect(await startDepositCheckout(auctionId, w.otherBuyer.id)).toMatchObject({ kind: 'ok' });
+  });
+
+  it('keeps saying what was really paid when it cannot be sent back, and never states our sum', async () => {
+    const what = `Safepay payment ${wrong.tracker} is for PKR 4000, not PKR 5000.`;
+    expect((await payment(wrong.paymentId)).refundLastError).toBe(what);
+    await retryReturn(wrong.paymentId, w.admin.id);
+    await prisma.safepayPayment.update({ where: { id: wrong.paymentId }, data: { refundTries: 5 } });
+    await prisma.notification.deleteMany();
+    refundPayment.mockRejectedValueOnce(new SafepayRefusedError('Safepay said no'));
+    expect(await processDueReturns()).toMatchObject({ needsAdmin: 1 });
+    expect((await payment(wrong.paymentId)).refundLastError).toBe(what);
+    const [notice] = await forAdmin();
+    expect(notice.message).toContain(what);
+    expect(notice.message).not.toContain('A deposit of PKR 5,000');
   });
 
   it('names no sum when an admin returned it by hand, because ours is not the one that was paid', async () => {
