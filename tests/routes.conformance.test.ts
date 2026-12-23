@@ -288,6 +288,32 @@ describe('auctions', () => {
     expect(own.body).toEqual(failureContaining('your own listing'));
   });
 
+  // The deposit's behaviour is in tests/deposit-routes.test.ts and tests/safepay-webhook.test.ts. Safepay
+  // is not configured in this file, so these are the answers that never call it.
+  it('POST /auctions/{auctionId}/deposit/checkout: 503 while Safepay is not configured', async () => {
+    hit('post', '/auctions/{auctionId}/deposit/checkout');
+    const { givenDepositAuction } = await import('./helpers/deposit.js');
+    const { id } = await givenDepositAuction(w);
+    const res = await request(app).post(api(`/auctions/${id}/deposit/checkout`)).set(auth(w.buyer.token));
+    expect(res.status).toBe(503);
+  });
+
+  it('POST /auctions/{auctionId}/deposit/confirm', async () => {
+    hit('post', '/auctions/{auctionId}/deposit/confirm');
+    const { givenDepositAuction, givenHeldDeposit } = await import('./helpers/deposit.js');
+    const { id } = await givenDepositAuction(w);
+    await givenHeldDeposit(id, w.buyer.id);
+    const res = await request(app).post(api(`/auctions/${id}/deposit/confirm`)).set(auth(w.buyer.token));
+    expect(res.status).toBe(200);
+    expect(resData<{ status: string }>(res).status).toBe('HELD');
+  });
+
+  it('POST /payments/webhooks/safepay: 404 while Safepay is not configured', async () => {
+    hit('post', '/payments/webhooks/safepay');
+    const res = await request(app).post(api('/payments/webhooks/safepay')).send({ type: 'payment.succeeded' });
+    expect(res.status).toBe(404);
+  });
+
   it('GET /auctions', async () => {
     hit('get', '/auctions');
     const res = await request(app).get(api('/auctions'));

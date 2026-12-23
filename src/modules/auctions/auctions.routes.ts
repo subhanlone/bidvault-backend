@@ -32,7 +32,18 @@ import {
   type EndAuctionNowResult,
   type LowerReserveResult,
 } from '../../services/auction-control.service.js';
+import { confirmDeposit, startDepositCheckout, viewerDeposit, type StartDepositResult } from '../../services/deposit.service.js';
 import { anonymousSearchRateLimit } from '../../middleware/rate-limit.js';
+
+const DEPOSIT_ERROR_STATUS: Record<Exclude<StartDepositResult['kind'], 'ok'>, [string, number]> = {
+  'not-found': ['Auction not found.', 404],
+  'own-auction': ['You cannot bid on your own auction.', 403],
+  'not-live': ['This auction is not taking bids any more.', 422],
+  'no-deposit': ['This auction does not need a deposit.', 409],
+  'already-paid': ['You have already paid the deposit for this auction.', 409],
+  'not-configured': ['Deposits cannot be paid right now. Please try again later.', 503],
+  'gateway-error': ['Safepay could not start the payment. Try again.', 502],
+};
 
 const CANCEL_ERROR_STATUS: Record<Exclude<CancelAuctionResult['kind'], 'ok'>, [string, number]> = {
   'not-found': ['Auction not found.', 404],
@@ -237,7 +248,13 @@ router.get(
     // and it is theirs to know. Nobody else ever gets the amount (see toAuctionDto); the response
     // is no-store, so no cache can hand it on.
     const ownSeller = req.auth?.userId === auction.sellerId;
-    ok(res, ownSeller && auction.reservePrice !== null ? { ...dto, reservePrice: auction.reservePrice } : dto);
+    // The viewer's own deposit, and only theirs.
+    const myDeposit = req.auth && auction.depositAmount !== null ? await viewerDeposit(auction.id, req.auth.userId) : null;
+    ok(res, {
+      ...dto,
+      ...(ownSeller && auction.reservePrice !== null ? { reservePrice: auction.reservePrice } : {}),
+      ...(myDeposit ? { myDeposit } : {}),
+    });
   }),
 );
 
@@ -294,8 +311,36 @@ router.get(
   }),
 );
 
+router.post(
+  '/:auctionId/deposit/checkout',
+  requireAuth(['BUYER']),
+  asyncHandler(async (req, res) => {
+    const result = await startDepositCheckout(req.params.auctionId, req.auth!.userId);
+    if (result.kind !== 'ok') {
+      fail(res, ...DEPOSIT_ERROR_STATUS[result.kind]);
+      return;
+    }
+    ok(res, { checkoutUrl: result.checkoutUrl });
+  }),
+);
+
+// The page asks this when Safepay sends the bidder back. It takes nothing from the address they came
+// back on: the server looks up their own payment and asks Safepay about it.
+router.post(
+  '/:auctionId/deposit/confirm',
+  requireAuth(['BUYER']),
+  asyncHandler(async (req, res) => {
+    const deposit = await confirmDeposit(req.params.auctionId, req.auth!.userId);
+    if (!deposit) {
+      fail(res, 'You have not started a deposit for this auction.', 404);
+      return;
+    }
+    ok(res, deposit);
+  }),
+);
+
 class BidError extends Error {
-  constructor(public readonly httpStatus: number, message: string) {
+  constructor(public readonly httpStatus: number, message: string, public readonly code?: string) {
     super(message);
     this.name = 'BidError';
   }
@@ -329,8 +374,9 @@ router.post(
           minIncrement: number;
           status: AuctionStatus;
           endTime: Date;
+          depositAmount: number | null;
         }>>`
-          SELECT id, "sellerId", title, "startPrice", "currentBid", "bidCount", "minIncrement", status, "endTime"
+          SELECT id, "sellerId", title, "startPrice", "currentBid", "bidCount", "minIncrement", status, "endTime", "depositAmount"
           FROM "Auction"
           WHERE id = ${auctionId}
           FOR UPDATE
@@ -340,6 +386,18 @@ router.post(
         if (row.sellerId === buyerId) throw new BidError(403, 'You cannot bid on your own auction.');
         if (row.status !== 'ACTIVE') throw new BidError(422, 'Bidding is closed for this auction.');
         if (new Date(row.endTime).getTime() <= Date.now()) throw new BidError(422, 'Auction has already ended.');
+
+        // Under the same lock settleDepositPayment and the close take, so a deposit cannot be handed
+        // back between this check and the bid.
+        if (row.depositAmount !== null) {
+          const deposit = await tx.auctionDeposit.findUnique({
+            where: { auctionId_bidderId: { auctionId: row.id, bidderId: buyerId } },
+            select: { status: true },
+          });
+          if (deposit?.status !== 'HELD') {
+            throw new BidError(403, `Pay the PKR ${row.depositAmount.toLocaleString('en-US')} deposit to bid on this auction.`, 'deposit-required');
+          }
+        }
 
         // BV-013: currentBid is seeded to startPrice at creation, so "+ minIncrement" made the
         // advertised starting price itself unbiddable -- the real floor was one increment above
@@ -426,7 +484,7 @@ router.post(
       });
     } catch (err) {
       if (err instanceof BidError) {
-        fail(res, err.message, err.httpStatus);
+        fail(res, err.message, err.httpStatus, err.code);
         return;
       }
       throw err;

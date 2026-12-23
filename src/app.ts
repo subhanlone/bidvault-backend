@@ -122,6 +122,8 @@ export function createApp() {
   );
   app.use(helmet());
   app.use(globalRateLimit);
+  // Safepay signs the exact bytes, so this one path keeps them; express.json then leaves it alone.
+  app.use('/api/v1/payments/webhooks/safepay', express.raw({ type: '*/*', limit: '100kb' }));
   app.use(express.json({ limit: '1mb' }));
   // Silent under test: the conformance suite makes a few hundred requests and the access
   // log buries the actual assertion output, in CI especially.

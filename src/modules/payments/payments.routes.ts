@@ -32,6 +32,9 @@ import {
   type RespondToDisputeResult,
 } from '../../services/fulfillment.service.js';
 import { offerToNextBidder, relistFromVoidedTransaction } from '../../services/auction-control.service.js';
+import { safepayConfig } from '../../config/safepay.js';
+import { settleDepositPayment } from '../../services/deposit.service.js';
+import { readWebhook } from '../../services/safepay.service.js';
 
 const router = Router();
 
@@ -44,6 +47,28 @@ const PAID_STATUSES: TransactionStatus[] = ['COMPLETED', 'SHIPPED', 'DELIVERED',
 // and from then on it may have been offered to someone else or relisted, so a late payment would
 // leave the same item sold twice.
 const PAYABLE_STATUSES: TransactionStatus[] = ['PENDING', 'FAILED'];
+
+// Safepay's own calls: no session, only a signature over the exact bytes, which app.ts keeps as a Buffer
+// for this path. The event says which payment to look at and nothing more.
+router.post('/webhooks/safepay', (req, res) => {
+  if (!safepayConfig()) {
+    fail(res, 'Route not found', 404);
+    return;
+  }
+  const event = Buffer.isBuffer(req.body) ? readWebhook(req.body, req.get('x-sfpy-signature')) : null;
+  if (!event) {
+    fail(res, 'Invalid signature.', 400);
+    return;
+  }
+  // Answered first: Safepay waits 10 seconds and then sends it again. If settling fails, the worker's
+  // sweep does it within a minute.
+  ok(res, { received: true });
+  if (event.tracker) {
+    settleDepositPayment(event.tracker).catch((err: unknown) => {
+      console.error(`[safepay-webhook] settling failed (${err instanceof Error ? err.name : 'unknown'})`);
+    });
+  }
+});
 
 router.get(
   '/my-wins',
