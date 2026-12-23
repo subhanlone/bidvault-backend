@@ -102,6 +102,11 @@ export const NotificationType = z
     'SELLER_BANK_CHANGE_REQUESTED',
     'SELLER_BANK_CHANGE_APPROVED',
     'SELLER_BANK_CHANGE_REJECTED',
+    // Bidder deposit.
+    'DEPOSIT_RETURNING',
+    'DEPOSIT_RETURNED',
+    'DEPOSIT_FORFEITED',
+    'DEPOSIT_NEEDS_ADMIN',
   ])
   .meta({
     id: 'NotificationType',
