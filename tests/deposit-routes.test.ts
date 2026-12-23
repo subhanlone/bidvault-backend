@@ -129,6 +129,10 @@ describe('POST /auctions/{auctionId}/deposit/checkout', () => {
     expect(await answer(ended.id)).toEqual([422, 'This auction is not taking bids any more.']);
     expect(await answer(w.liveAuctionId)).toEqual([409, 'This auction does not need a deposit.']);
     expect(await answer(id, w.otherBuyer.token)).toEqual([409, 'You have already paid the deposit for this auction.']);
+    const other = await givenDepositAuction(w);
+    const wrong = await givenOpenDeposit(other.id, w.buyer.id);
+    trackers.set(wrong.tracker, { ...PAID, amountPaisa: 1 });
+    expect(await answer(other.id)).toEqual([409, 'BidVault is checking your earlier payment. Please do not pay again.']);
     createTracker.mockRejectedValueOnce(new SafepayUnavailableError('down'));
     expect(await answer(id)).toEqual([502, 'Safepay could not start the payment. Try again.']);
     safepayConfig.mockReturnValue(null);

@@ -41,6 +41,7 @@ const DEPOSIT_ERROR_STATUS: Record<Exclude<StartDepositResult['kind'], 'ok'>, [s
   'not-live': ['This auction is not taking bids any more.', 422],
   'no-deposit': ['This auction does not need a deposit.', 409],
   'already-paid': ['You have already paid the deposit for this auction.', 409],
+  'needs-admin': ['BidVault is checking your earlier payment. Please do not pay again.', 409],
   'not-configured': ['Deposits cannot be paid right now. Please try again later.', 503],
   'gateway-error': ['Safepay could not start the payment. Try again.', 502],
 };

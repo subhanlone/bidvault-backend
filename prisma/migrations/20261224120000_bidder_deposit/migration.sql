@@ -51,6 +51,7 @@ CREATE TABLE "SafepayPayment" (
     "amountPaisa" INTEGER NOT NULL,
     "status" "SafepayPaymentStatus" NOT NULL DEFAULT 'OPEN',
     "linkIssuedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "lastCheckedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "feePaisa" INTEGER,
     "cardHint" TEXT,
     "paidAt" TIMESTAMP(3),
@@ -79,7 +80,7 @@ CREATE UNIQUE INDEX "SafepayPayment_tracker_key" ON "SafepayPayment"("tracker");
 CREATE INDEX "SafepayPayment_depositId_idx" ON "SafepayPayment"("depositId");
 
 -- CreateIndex
-CREATE INDEX "SafepayPayment_status_linkIssuedAt_idx" ON "SafepayPayment"("status", "linkIssuedAt");
+CREATE INDEX "SafepayPayment_status_lastCheckedAt_idx" ON "SafepayPayment"("status", "lastCheckedAt");
 
 -- CreateIndex
 CREATE INDEX "SafepayPayment_refundStatus_refundNextTryAt_idx" ON "SafepayPayment"("refundStatus", "refundNextTryAt");

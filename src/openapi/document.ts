@@ -1103,7 +1103,7 @@ const documentInput = {
           401: unauthorized,
           403: errBody('The wrong role, or your own auction'),
           404: notFound,
-          409: errBody('This auction needs no deposit, or you have already paid it'),
+          409: errBody('This auction needs no deposit, you have already paid it, or an earlier payment is being checked'),
           422: unprocessable('The auction is not live'),
           502: errBody('Safepay could not start the payment'),
           503: errBody('Safepay is not configured'),

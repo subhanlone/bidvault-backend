@@ -61,7 +61,7 @@ router.post('/webhooks/safepay', (req, res) => {
     return;
   }
   // Answered first: Safepay waits 10 seconds and then sends it again. If settling fails, the worker's
-  // sweep does it within a minute.
+  // sweep asks again: within minutes, or within the hour for a payment we had given up on.
   ok(res, { received: true });
   if (event.tracker) {
     settleDepositPayment(event.tracker).catch((err: unknown) => {

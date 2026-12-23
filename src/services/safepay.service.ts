@@ -24,6 +24,11 @@ export class SafepayRefusedError extends Error {
   override name = 'SafepayRefusedError';
 }
 
+/** Safepay has no such tracker: made with other keys, or long gone. */
+export class SafepayTrackerMissingError extends SafepayUnavailableError {
+  override name = 'SafepayTrackerMissingError';
+}
+
 /**
  * PAID: the money was taken. CLOSED: it cannot be paid any more. RETURNED: it was paid and has gone
  * back in full. OPEN: everything else, a failed card included, because Safepay lets the person try
@@ -95,6 +100,8 @@ async function ask<T>(what: string, answer: z.ZodType<T>, call: (client: Safepay
     // The SDK reports a dropped connection and a timeout as status 500.
     const { status, message } = err as { status?: unknown; message?: unknown };
     const text = `Safepay: ${what} failed (${typeof status === 'number' ? status : 'no status'}): ${withoutKeys(String(message), config)}`;
+    // For an unknown tracker the reporter answers 500 with this text, not 404 (sandbox, 2026-12-24).
+    if (status === 404 || /cannot find tracker/i.test(String(message))) throw new SafepayTrackerMissingError(text);
     const refused = typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
     throw refused ? new SafepayRefusedError(text) : new SafepayUnavailableError(text);
   }

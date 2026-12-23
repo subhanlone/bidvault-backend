@@ -9,7 +9,7 @@ vi.mock('../src/services/safepay.service.js', async (original) => (await import(
 
 const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
-const { SafepayUnavailableError } = await import('../src/services/safepay.service.js');
+const { SafepayTrackerMissingError, SafepayUnavailableError } = await import('../src/services/safepay.service.js');
 const { confirmDeposit, settleDepositPayment, sweepOpenDepositPayments, viewerDeposit } = await import('../src/services/deposit.service.js');
 const { cancelAuction } = await import('../src/services/auction-control.service.js');
 const { seedWorld } = await import('./helpers/world.js');
@@ -81,7 +81,7 @@ describe('settleDepositPayment', () => {
     expect(await payment(second.id)).toMatchObject({ status: 'PAID', refundStatus: 'PENDING' });
   });
 
-  it.each([['amount', { amountPaisa: 499_999 }], ['currency', { currency: 'USD' }]])('the wrong %s credits nothing and tells the admins once', async (_name, wrong) => {
+  it.each([['amount', { amountPaisa: 499_999 }], ['currency', { currency: 'USD' }]])('the wrong %s credits nothing and tells the admins and the bidder once', async (_name, wrong) => {
     const { id } = await givenDepositAuction(w);
     const open = await givenOpenDeposit(id, w.buyer.id);
     trackers.set(open.tracker, { ...PAID, ...wrong });
@@ -89,7 +89,9 @@ describe('settleDepositPayment', () => {
     await expect(settleDepositPayment(open.tracker)).resolves.toBe('mismatch');
     expect(await deposit(open.depositId)).toMatchObject({ status: 'PENDING' });
     expect(await payment(open.paymentId)).toMatchObject({ status: 'CLOSED', refundStatus: 'NEEDS_ADMIN' });
-    expect((await notices('DEPOSIT_NEEDS_ADMIN')).map((n) => n.userId)).toEqual([w.admin.id]);
+    const told = await notices('DEPOSIT_NEEDS_ADMIN');
+    expect(told.map((n) => n.userId).sort()).toEqual([w.admin.id, w.buyer.id].sort());
+    expect(told.find((n) => n.userId === w.buyer.id)?.message).toContain('Please do not pay again.');
   });
 
   it.each(['CLOSED', 'RETURNED'] as const)('%s at Safepay: the payment is over and the deposit can be paid again', async (state) => {
@@ -208,6 +210,36 @@ describe('sweepOpenDepositPayments', () => {
     });
     await expect(sweepOpenDepositPayments()).resolves.toEqual({ checked: 1, closed: 0 });
     expect(await payment(open.paymentId)).toMatchObject({ status: 'OPEN' });
+  });
+
+  it('gets round to every open payment, however many are ahead of it', async () => {
+    for (let i = 0; i < 50; i++) await givenOpenDeposit((await givenDepositAuction(w)).id, w.buyer.id);
+    const last = await givenOpenDeposit((await givenDepositAuction(w)).id, w.buyer.id);
+    trackers.set(last.tracker, PAID);
+    await sweepOpenDepositPayments();
+    await sweepOpenDepositPayments();
+    expect(await deposit(last.depositId)).toMatchObject({ status: 'HELD' });
+  });
+
+  it('gives up on a tracker Safepay does not have, but not on a new one', async () => {
+    const { id } = await givenDepositAuction(w);
+    const old = await givenOpenDeposit(id, w.buyer.id, 3 * HOUR);
+    const fresh = await givenOpenDeposit(id, w.otherBuyer.id);
+    fetchTracker.mockRejectedValueOnce(new SafepayTrackerMissingError('gone')).mockRejectedValueOnce(new SafepayTrackerMissingError('gone'));
+    await expect(sweepOpenDepositPayments()).resolves.toEqual({ checked: 1, closed: 1 });
+    expect(await payment(old.paymentId)).toMatchObject({ status: 'CLOSED' });
+    expect(await payment(fresh.paymentId)).toMatchObject({ status: 'OPEN' });
+  });
+
+  it('asks again, for a day and once an hour, about a payment it gave up on', async () => {
+    const { id } = await givenDepositAuction(w);
+    const open = await givenOpenDeposit(id, w.buyer.id, 3 * HOUR);
+    await expect(sweepOpenDepositPayments()).resolves.toEqual({ checked: 1, closed: 1 });
+    trackers.set(open.tracker, PAID);
+    await expect(sweepOpenDepositPayments()).resolves.toEqual({ checked: 0, closed: 0 });
+    await expect(sweepOpenDepositPayments(new Date(Date.now() + 25 * HOUR))).resolves.toEqual({ checked: 0, closed: 0 });
+    await expect(sweepOpenDepositPayments(new Date(Date.now() + 1.1 * HOUR))).resolves.toEqual({ checked: 1, closed: 0 });
+    expect(await deposit(open.depositId)).toMatchObject({ status: 'HELD' });
   });
 
   it('one that Safepay fails on does not stop the others, and stays open', async () => {

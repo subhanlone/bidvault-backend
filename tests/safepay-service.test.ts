@@ -16,7 +16,7 @@ const safepayConfig = vi.hoisted(() => vi.fn<() => SafepayConfig | null>());
 vi.mock('../src/config/safepay.js', () => ({ safepayConfig }));
 
 const {
-  createCheckoutUrl, createTracker, fetchTracker, readWebhook, refundPayment, SafepayRefusedError, SafepayUnavailableError,
+  createCheckoutUrl, createTracker, fetchTracker, readWebhook, refundPayment, SafepayRefusedError, SafepayTrackerMissingError, SafepayUnavailableError,
 } = await import('../src/services/safepay.service.js');
 
 type Call = { method: string; path: string; headers: Record<string, unknown>; body: unknown };
@@ -120,6 +120,22 @@ describe('reading a tracker', () => {
     await expect(fetchTracker('track_1')).resolves.toEqual({
       state: 'PAID', amountPaisa: 100_000, currency: 'PKR', feePaisa: 6_335, cardHint: 'Visa •••1111',
     });
+  });
+
+  it('reads a real answer about a payment nobody has tried yet', async () => {
+    answer = () => ({ body: fixture('fetch-untouched.json') });
+    await expect(fetchTracker('track_1')).resolves.toEqual({ state: 'OPEN', amountPaisa: 500_000, currency: 'PKR', feePaisa: null, cardHint: null });
+  });
+
+  // What the sandbox answered on 2026-12-24: a 500, where a 404 would be expected.
+  it.each([
+    [500, { error: 'internal error: cannot find tracker with token track_1 using keys' }],
+    [404, { message: 'not found' }],
+  ])('tells a tracker Safepay does not have (%s) from Safepay being down', async (status, body) => {
+    answer = () => ({ status, body });
+    await expect(fetchTracker('track_1')).rejects.toBeInstanceOf(SafepayTrackerMissingError);
+    answer = () => ({ status: 500, body: { error: 'internal error' } });
+    await expect(fetchTracker('track_1')).rejects.not.toBeInstanceOf(SafepayTrackerMissingError);
   });
 
   it('reads a real refunded answer', async () => {

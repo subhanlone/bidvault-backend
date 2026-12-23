@@ -4,7 +4,8 @@ import { safepayConfig } from '../config/safepay.js';
 import { prisma } from '../db/prisma.js';
 import { notAnonymized } from './account.service.js';
 import {
-  createCheckoutUrl, createTracker, fetchTracker, SafepayRefusedError, SafepayUnavailableError, toPaisa, type TrackerView,
+  createCheckoutUrl, createTracker, fetchTracker, SafepayRefusedError, SafepayTrackerMissingError, SafepayUnavailableError, toPaisa,
+  type TrackerView,
 } from './safepay.service.js';
 
 /**
@@ -19,6 +20,13 @@ import {
 
 /** A checkout link lives an hour, so two hours after the last one nobody can still be paying. */
 export const DEPOSIT_PAYMENT_CLOSE_AFTER_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * Closing a payment is our guess that nobody will pay it. For a day after its last link the sweep
+ * keeps asking, once an hour, so a payment that did go through is never lost to one missed webhook.
+ */
+const RECHECK_CLOSED_FOR_MS = 24 * 60 * 60 * 1000;
+const RECHECK_CLOSED_EVERY_MS = 60 * 60 * 1000;
 
 const SWEEP_BATCH = 50;
 
@@ -44,7 +52,7 @@ export async function viewerDeposit(auctionId: string, userId: string): Promise<
 
 export type StartDepositResult =
   | { kind: 'ok'; checkoutUrl: string }
-  | { kind: 'not-found' | 'own-auction' | 'not-live' | 'no-deposit' | 'already-paid' | 'not-configured' | 'gateway-error' };
+  | { kind: 'not-found' | 'own-auction' | 'not-live' | 'no-deposit' | 'already-paid' | 'needs-admin' | 'not-configured' | 'gateway-error' };
 
 export async function startDepositCheckout(auctionId: string, bidderId: string): Promise<StartDepositResult> {
   // Read without a lock: the auction can end a moment later whatever is done here, and
@@ -64,12 +72,21 @@ export async function startDepositCheckout(auctionId: string, bidderId: string):
   const deposit = await prisma.auctionDeposit.findUniqueOrThrow({ where: { auctionId_bidderId: key } });
   if (deposit.status !== 'PENDING') return { kind: 'already-paid' };
 
+  // Safepay took a sum we did not ask for. Until an admin has sorted it out, taking more is wrong.
+  const stuck = await prisma.safepayPayment.count({ where: { depositId: deposit.id, refundStatus: 'NEEDS_ADMIN' } });
+  if (stuck > 0) return { kind: 'needs-admin' };
+
   try {
-    const open = await findOpenPayment(deposit.id);
-    if (open) {
-      // Has it been paid since? Then there is nothing left to pay, and no second payment is opened.
-      const result = await settleDepositPayment(open.tracker);
-      if (result === 'open') return await linkTo(auctionId, open);
+    // The latest one, closed or not. Has it been paid since? Then no second payment is opened.
+    const last = await prisma.safepayPayment.findFirst({
+      where: { depositId: deposit.id },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, tracker: true, status: true },
+    });
+    if (last) {
+      const result = await settleDepositPayment(last.tracker);
+      if (result === 'open' && last.status === 'OPEN') return await linkTo(auctionId, last);
+      if (result === 'mismatch') return { kind: 'needs-admin' };
       if (result === 'returning') return { kind: 'not-live' };
       const now = await prisma.auctionDeposit.findUniqueOrThrow({ where: { id: deposit.id }, select: { status: true } });
       if (now.status !== 'PENDING') return { kind: 'already-paid' };
@@ -127,12 +144,22 @@ export type SettleResult = 'held' | 'returning' | 'closed' | 'open' | 'mismatch'
 export async function settleDepositPayment(tracker: string): Promise<SettleResult> {
   const known = await prisma.safepayPayment.findUnique({
     where: { tracker },
-    select: { id: true, status: true, depositId: true, deposit: { select: { auctionId: true } } },
+    select: { id: true, status: true, createdAt: true, depositId: true, deposit: { select: { auctionId: true } } },
   });
   if (!known) return 'unknown';
   if (known.status === 'PAID') return 'unchanged';
 
-  const view = await fetchTracker(tracker);
+  let view: TrackerView;
+  try {
+    view = await fetchTracker(tracker);
+  } catch (err) {
+    // An old payment Safepay does not have can never be paid: closed, or it would block its bidder for
+    // good. A new one may only be too new to be found.
+    const tooNew = known.createdAt.getTime() > Date.now() - DEPOSIT_PAYMENT_CLOSE_AFTER_MS;
+    if (!(err instanceof SafepayTrackerMissingError) || tooNew) throw err;
+    await prisma.safepayPayment.updateMany({ where: { id: known.id, status: 'OPEN' }, data: { status: 'CLOSED' } });
+    return 'closed';
+  }
   if (view.state === 'OPEN') return 'open';
 
   return prisma.$transaction(async (tx) => {
@@ -192,12 +219,20 @@ export async function queueReturn(tx: Prisma.TransactionClient, paymentId: strin
 }
 
 /** Safepay took a sum we never asked for. Nothing is credited, and a person decides what to do. */
-async function reportMismatch(tx: Prisma.TransactionClient, payment: { id: string; tracker: string; amountPaisa: number }, view: TrackerView): Promise<void> {
+async function reportMismatch(tx: Prisma.TransactionClient, payment: { id: string; tracker: string; amountPaisa: number; deposit: { bidderId: string } }, view: TrackerView): Promise<void> {
   const what = `Safepay payment ${payment.tracker} is for ${view.currency} ${view.amountPaisa / 100}, not PKR ${payment.amountPaisa / 100}.`;
   console.error(`[deposit] ${what} Nothing was credited.`);
   await tx.safepayPayment.update({
     where: { id: payment.id },
     data: { status: 'CLOSED', refundStatus: 'NEEDS_ADMIN', refundLastError: what },
+  });
+  await tx.notification.create({
+    data: {
+      userId: payment.deposit.bidderId,
+      type: 'DEPOSIT_NEEDS_ADMIN',
+      title: 'We are checking your deposit payment',
+      message: 'Safepay reported a different amount from the deposit we asked for. BidVault is checking it. Please do not pay again.',
+    },
   });
   const admins = await tx.user.findMany({ where: { role: 'ADMIN', status: 'ACTIVE', ...notAnonymized }, select: { id: true } });
   await tx.notification.createMany({
@@ -231,20 +266,33 @@ export async function confirmDeposit(auctionId: string, bidderId: string): Promi
 
 /** The worker's safety net: settles what nobody came back for, and gives up on what was never paid. */
 export async function sweepOpenDepositPayments(now = new Date()): Promise<{ checked: number; closed: number }> {
-  const open = await prisma.safepayPayment.findMany({
-    where: { status: 'OPEN' },
-    orderBy: { linkIssuedAt: 'asc' },
+  const due = await prisma.safepayPayment.findMany({
+    where: {
+      OR: [
+        { status: 'OPEN' },
+        {
+          status: 'CLOSED',
+          refundStatus: null,
+          linkIssuedAt: { gt: new Date(now.getTime() - RECHECK_CLOSED_FOR_MS) },
+          lastCheckedAt: { lt: new Date(now.getTime() - RECHECK_CLOSED_EVERY_MS) },
+        },
+      ],
+    },
+    // Whoever has waited longest, so none is ever out of reach behind others that stay open.
+    orderBy: { lastCheckedAt: 'asc' },
     take: SWEEP_BATCH,
-    select: { id: true, tracker: true, linkIssuedAt: true },
+    select: { id: true, tracker: true, status: true, linkIssuedAt: true },
   });
   const abandonedBefore = new Date(now.getTime() - DEPOSIT_PAYMENT_CLOSE_AFTER_MS);
 
   let checked = 0;
   let closed = 0;
-  for (const payment of open) {
+  for (const payment of due) {
     try {
+      await prisma.safepayPayment.update({ where: { id: payment.id }, data: { lastCheckedAt: new Date() }, select: { id: true } });
       const result = await settleDepositPayment(payment.tracker);
       checked++;
+      if (payment.status !== 'OPEN') continue;
       if (result === 'closed') closed++;
       if (result === 'open' && payment.linkIssuedAt < abandonedBefore) {
         // Only if no new link was made meanwhile.

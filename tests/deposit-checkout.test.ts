@@ -14,7 +14,7 @@ vi.mock('../src/services/safepay.service.js', async (original) => (await import(
 const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { clientOrigins } = await import('../src/config/env.js');
-const { SafepayUnavailableError } = await import('../src/services/safepay.service.js');
+const { SafepayTrackerMissingError, SafepayUnavailableError } = await import('../src/services/safepay.service.js');
 const { startDepositCheckout } = await import('../src/services/deposit.service.js');
 const { seedWorld } = await import('./helpers/world.js');
 const { givenDepositAuction, givenHeldDeposit, givenOpenDeposit } = await import('./helpers/deposit.js');
@@ -101,6 +101,42 @@ describe('startDepositCheckout', () => {
     trackers.set(open.tracker, { state: 'CLOSED' });
     expect((await startDepositCheckout(id, w.buyer.id)).kind).toBe('ok');
     expect((await payments()).map((p) => p.status)).toEqual(['CLOSED', 'OPEN']);
+  });
+
+  it('finds out first whether a payment we had given up on went through', async () => {
+    const { id } = await givenDepositAuction(w);
+    const open = await givenOpenDeposit(id, w.buyer.id);
+    await prisma.safepayPayment.update({ where: { id: open.paymentId }, data: { status: 'CLOSED' } });
+    fetchTracker.mockRejectedValueOnce(new SafepayUnavailableError('down'));
+    await expect(startDepositCheckout(id, w.buyer.id)).resolves.toEqual({ kind: 'gateway-error' });
+    trackers.set(open.tracker, PAID);
+    await expect(startDepositCheckout(id, w.buyer.id)).resolves.toEqual({ kind: 'already-paid' });
+    expect(createTracker).not.toHaveBeenCalled();
+  });
+
+  it('opens a new payment, not a new link, when the earlier one was given up on', async () => {
+    const { id } = await givenDepositAuction(w);
+    const open = await givenOpenDeposit(id, w.buyer.id);
+    await prisma.safepayPayment.update({ where: { id: open.paymentId }, data: { status: 'CLOSED' } });
+    expect((await startDepositCheckout(id, w.buyer.id)).kind).toBe('ok');
+    expect((await payments()).map((p) => p.status)).toEqual(['CLOSED', 'OPEN']);
+  });
+
+  it('is not stuck for good on a tracker Safepay does not have', async () => {
+    const { id } = await givenDepositAuction(w);
+    await givenOpenDeposit(id, w.buyer.id, 3 * 60 * 60 * 1000);
+    fetchTracker.mockRejectedValueOnce(new SafepayTrackerMissingError('gone'));
+    expect((await startDepositCheckout(id, w.buyer.id)).kind).toBe('ok');
+    expect((await payments()).map((p) => p.status)).toEqual(['CLOSED', 'OPEN']);
+  });
+
+  it('never takes a second payment after one for the wrong amount', async () => {
+    const { id } = await givenDepositAuction(w);
+    const open = await givenOpenDeposit(id, w.buyer.id);
+    trackers.set(open.tracker, { ...PAID, amountPaisa: 1 });
+    await expect(startDepositCheckout(id, w.buyer.id)).resolves.toEqual({ kind: 'needs-admin' });
+    await expect(startDepositCheckout(id, w.buyer.id)).resolves.toEqual({ kind: 'needs-admin' });
+    expect(createTracker).not.toHaveBeenCalled();
   });
 
   it('two clicks at once end with one payment, and both get a link to it', async () => {

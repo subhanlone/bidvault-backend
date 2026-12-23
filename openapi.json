@@ -3345,7 +3345,7 @@
             }
           },
           "409": {
-            "description": "This auction needs no deposit, or you have already paid it",
+            "description": "This auction needs no deposit, you have already paid it, or an earlier payment is being checked",
             "content": {
               "application/json": {
                 "schema": {

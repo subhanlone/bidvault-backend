@@ -795,6 +795,8 @@ model SafepayPayment {
   // When a checkout link was last made for this tracker. A link lives an hour; an unpaid payment is
   // closed two hours after its last one.
   linkIssuedAt            DateTime             @default(now())
+  // When the worker's sweep last asked Safepay about it; the longest unasked goes first.
+  lastCheckedAt           DateTime             @default(now())
   // Safepay's own figures, read once it is paid. cardHint is such as "Visa •••1005", and null when
   // the payment was not made by card.
   feePaisa                Int?
@@ -812,7 +814,7 @@ model SafepayPayment {
   updatedAt               DateTime             @default(now()) @updatedAt
 
   @@index([depositId])
-  @@index([status, linkIssuedAt])
+  @@index([status, lastCheckedAt])
   @@index([refundStatus, refundNextTryAt])
 }
 
