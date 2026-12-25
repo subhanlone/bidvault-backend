@@ -10,7 +10,7 @@ import type { TrackerView } from '../../src/services/safepay.service.js';
 export const trackers = new Map<string, Partial<TrackerView>>();
 
 let created = 0;
-export const createTracker = vi.fn((_input: { amountPkr: number; depositId: string }) => Promise.resolve(`track_made_${++created}`));
+export const createTracker = vi.fn((_input: { amountPkr: number; orderId: string }) => Promise.resolve(`track_made_${++created}`));
 export const createCheckoutUrl = vi.fn((input: { tracker: string; returnUrl: string; cancelUrl: string }) =>
   Promise.resolve(`https://safepay.test/checkout/${input.tracker}?link=${createCheckoutUrl.mock.calls.length}`));
 export const fetchTracker = vi.fn((tracker: string): Promise<TrackerView> =>

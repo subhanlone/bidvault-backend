@@ -388,7 +388,7 @@ router.post(
         if (row.status !== 'ACTIVE') throw new BidError(422, 'Bidding is closed for this auction.');
         if (new Date(row.endTime).getTime() <= Date.now()) throw new BidError(422, 'Auction has already ended.');
 
-        // Under the same lock settleDepositPayment and the close take, so a deposit cannot be handed
+        // Under the same lock settleDeposit and the close take, so a deposit cannot be handed
         // back between this check and the bid.
         if (row.depositAmount !== null) {
           const deposit = await tx.auctionDeposit.findUnique({

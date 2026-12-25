@@ -103,6 +103,15 @@ export function paymentDueAtFrom(from: Date, paymentDeadlineHours: number): Date
   return new Date(from.getTime() + paymentDeadlineHours * 60 * 60 * 1000);
 }
 
+/**
+ * When a waiting sale runs out of time. A sale carries its own due date (`paymentDueAt`: set when it is
+ * created and again by every second-chance offer). One created before that column existed has none, and
+ * is measured the way every sale used to be: from `createdAt`, with today's paymentDeadlineHours.
+ */
+export function salePaymentDueAt(sale: { paymentDueAt: Date | null; createdAt: Date }, paymentDeadlineHours: number): Date {
+  return sale.paymentDueAt ?? paymentDueAtFrom(sale.createdAt, paymentDeadlineHours);
+}
+
 /** FR-02: the moment a sale paid at `paidAt` must have been marked shipped. */
 export function shipByAtFrom(paidAt: Date, shipByHours: number): Date {
   return new Date(paidAt.getTime() + shipByHours * 60 * 60 * 1000);

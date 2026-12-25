@@ -21,8 +21,8 @@ import { AI_VALUATION_QUEUE, type AiValuationJobData, type AiValuationJobName } 
 import { runAiValuation } from '../services/ai/run-ai-valuation.js';
 import { purgeExpiredKyc, sweepOrphanKycUploads } from '../services/kyc-retention.service.js';
 import { safepayConfig } from '../config/safepay.js';
-import { sweepOpenDepositPayments } from '../services/deposit.service.js';
 import { processDueReturns } from '../services/safepay-return.service.js';
+import { sweepOpenPayments } from '../services/safepay-settle.service.js';
 import { KYC_SWEEP_FIRST_RUN_MS, KYC_SWEEP_INTERVAL_MS } from '../config/kyc.js';
 
 // BV-025: close-auction.ts sends email through email.service.ts, which reads
@@ -230,14 +230,14 @@ async function autoVoidOverduePayments(): Promise<void> {
     const overdue = await findOverduePayments();
     if (overdue.length === 0) return;
 
+    const count = { ok: 0, paid: 0, waiting: 0 };
     for (const transactionId of overdue) {
-      const result = await voidOverduePayment(transactionId);
-      if (result.kind !== 'ok') {
-        console.error(`[payment-sweep] auto-void failed for ${transactionId}: ${result.kind}`);
-      }
+      const { kind } = await voidOverduePayment(transactionId);
+      if (kind === 'not-found' || kind === 'wrong-state') console.error(`[payment-sweep] auto-void failed for ${transactionId}: ${kind}`);
+      else count[kind] += 1;
     }
 
-    console.log(`[payment-sweep] auto-voided ${overdue.length} overdue payment(s).`);
+    console.log(`[payment-sweep] ${overdue.length} overdue sale(s): voided ${count.ok}, paid after all ${count.paid}, still waiting ${count.waiting}.`);
   } catch (error) {
     console.error('[payment-sweep] Sweep failed:', error);
   } finally {
@@ -276,31 +276,31 @@ const kycSweepTimer = setInterval(() => void runKycSweep(), KYC_SWEEP_INTERVAL_M
 kycSweepTimer.unref();
 
 /**
- * Deposit payments nobody came back for: a closed tab, or a webhook that never arrived. Every minute
- * and not every five, because a bidder may be waiting to bid. Then the deposits due to go back. Logs
+ * Safepay payments nobody came back for, for a deposit or a sale: a closed tab, or a webhook that never arrived. Every minute
+ * and not every five, because a bidder may be waiting to bid. Then the payments due to go back. Logs
  * only when there was something to do.
  */
-const DEPOSIT_SWEEP_INTERVAL_MS = 60 * 1000;
-let depositSweepInFlight = false;
+const SAFEPAY_SWEEP_INTERVAL_MS = 60 * 1000;
+let safepaySweepInFlight = false;
 
-async function runDepositSweep(): Promise<void> {
-  if (depositSweepInFlight || !safepayConfig()) return;
-  depositSweepInFlight = true;
+async function runSafepaySweep(): Promise<void> {
+  if (safepaySweepInFlight || !safepayConfig()) return;
+  safepaySweepInFlight = true;
   try {
-    const { checked, closed } = await sweepOpenDepositPayments();
-    if (checked > 0) console.log(`[deposit-sweep] checked ${checked} open payment(s); closed ${closed}.`);
+    const { checked, closed } = await sweepOpenPayments();
+    if (checked > 0) console.log(`[safepay-sweep] checked ${checked} open payment(s); closed ${closed}.`);
     const { done, retrying, needsAdmin } = await processDueReturns();
-    if (done + retrying + needsAdmin > 0) console.log(`[deposit-sweep] returned ${done} payment(s); ${retrying} to try again; ${needsAdmin} for an admin.`);
+    if (done + retrying + needsAdmin > 0) console.log(`[safepay-sweep] returned ${done} payment(s); ${retrying} to try again; ${needsAdmin} for an admin.`);
   } catch (error) {
-    console.error('[deposit-sweep] Sweep failed:', error);
+    console.error('[safepay-sweep] Sweep failed:', error);
   } finally {
-    depositSweepInFlight = false;
+    safepaySweepInFlight = false;
   }
 }
 
-void runDepositSweep();
-const depositSweepTimer = setInterval(() => void runDepositSweep(), DEPOSIT_SWEEP_INTERVAL_MS);
-depositSweepTimer.unref();
+void runSafepaySweep();
+const safepaySweepTimer = setInterval(() => void runSafepaySweep(), SAFEPAY_SWEEP_INTERVAL_MS);
+safepaySweepTimer.unref();
 
 const heartbeatTimer = setInterval(writeHeartbeat, WORKER_HEARTBEAT_INTERVAL_MS);
 heartbeatTimer.unref();
@@ -312,7 +312,7 @@ async function shutdown() {
   clearInterval(paymentSweepTimer);
   clearTimeout(kycSweepFirstRun);
   clearInterval(kycSweepTimer);
-  clearInterval(depositSweepTimer);
+  clearInterval(safepaySweepTimer);
   clearInterval(heartbeatTimer);
   await worker.close();
   await aiValuationWorker.close();

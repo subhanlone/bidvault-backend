@@ -115,8 +115,8 @@ async function ask<T>(what: string, answer: z.ZodType<T>, call: (client: Safepay
   return parsed.data;
 }
 
-/** Opens a payment of this many rupees and returns its tracker. Nothing is charged yet. */
-export async function createTracker(input: { amountPkr: number; depositId: string }): Promise<string> {
+/** Opens a payment of this many rupees and returns its tracker. Nothing is charged yet. `orderId`: our id of what it is for. */
+export async function createTracker(input: { amountPkr: number; orderId: string }): Promise<string> {
   const { data } = await ask('starting a payment', setupAnswer, (client, config) =>
     client.payments.session.setup({
       merchant_api_key: config.publicKey,
@@ -124,10 +124,10 @@ export async function createTracker(input: { amountPkr: number; depositId: strin
       mode: 'payment',
       currency: 'PKR',
       amount: toPaisa(input.amountPkr),
-      // BidVault bears Safepay's fee; the bidder pays exactly the deposit.
+      // BidVault bears Safepay's fee; the person pays exactly what they owe.
       include_fees: false,
       // The only two keys Safepay takes; it refuses the payment over any other.
-      metadata: { source: 'hosted', order_id: input.depositId },
+      metadata: { source: 'hosted', order_id: input.orderId },
     }),
   );
   return data.tracker.token;
