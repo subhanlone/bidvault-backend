@@ -112,6 +112,28 @@ describe('refundSummary', () => {
     }
   });
 
+  it('a sale paid on Safepay goes back through Safepay, with nothing simulated about it', () => {
+    const safepay = { ...refunded, paymentMethod: 'SAFEPAY' as const, paymentAccountHint: 'Visa •••1005', paymentReference: 'track_1' };
+    expect(refundSummary(safepay, 'buyer')).toMatchObject({
+      paidTo: 'Visa •••1005, through Safepay', expectedArrival: 'Your bank may take a few days to show it once Safepay has sent it',
+    });
+    const noCard = { ...safepay, paymentAccountHint: null };
+    expect(refundSummary(noCard, 'buyer')).toMatchObject({ paidTo: 'The way you paid, through Safepay' });
+    expect(refundSummary(noCard, 'admin')).toMatchObject({ paidTo: 'The way they paid, through Safepay' });
+    expect(paymentInfo(safepay, 'seller')).toEqual({ method: 'SAFEPAY', methodLabel: 'Safepay' });
+  });
+
+  it('says how far each part of the money is, to the buyer and admins and never to the seller', () => {
+    const states = { state: 'SENT', depositState: 'DELAYED' } as const;
+    expect(refundSummary({ ...refunded, depositApplied: 5_000 }, 'buyer', states)).toMatchObject(states);
+    expect(refundSummary({ ...refunded, depositApplied: 5_000 }, 'admin', states)).toMatchObject(states);
+    for (const view of [refundSummary({ ...refunded, depositApplied: 5_000 }, 'seller', states), refundSummary(refunded, 'buyer')]) {
+      expect(view).toBeDefined();
+      expect(view).not.toHaveProperty('state');
+      expect(view).not.toHaveProperty('depositState');
+    }
+  });
+
   it('leaves out the note of an automatic refund', () => {
     const auto = { ...refunded, refundReason: 'NOT_SHIPPED_AUTO' as const, refundedBy: 'SYSTEM' as const, refundNote: null };
     const v = refundSummary(auto, 'buyer');

@@ -161,6 +161,7 @@ A bidder pays a deposit on Safepay's page before the first bid on an auction. Of
   auction that needs one cannot be bid on.
 - The winner's deposit counts toward the price. Every other one goes back when the auction ends, by the
   worker's sweep; one it cannot send back in about 12 hours waits for an admin (`GET /admin/deposit-returns`).
+  A refunded sale that was paid on Safepay goes back the same way.
 - A winner who does not pay in time loses it: 90% to the seller's earnings, 10% to BidVault.
 - The amount is copied onto the auction when it is created, so turning this on or off never changes a
   running auction.

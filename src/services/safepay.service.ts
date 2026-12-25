@@ -191,3 +191,8 @@ export function readWebhook(raw: Buffer, signature: string | undefined): { track
 export function toPaisa(rupees: number): number {
   return rupees * 100;
 }
+
+/** And back, for a sum from Safepay or from the paisa columns, which are 8-byte integers. */
+export function toRupees(paisa: number | bigint): number {
+  return Number(paisa) / 100;
+}

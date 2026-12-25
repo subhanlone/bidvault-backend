@@ -58,7 +58,7 @@ describe('settleDepositPayment', () => {
     await expect(settleDepositPayment(open.tracker)).resolves.toBe('held');
     expect(await deposit(open.depositId)).toMatchObject({ status: 'HELD' });
     const paid = await payment(open.paymentId);
-    expect(paid).toMatchObject({ status: 'PAID', feePaisa: 31_675, cardHint: 'Visa •••1005', refundStatus: null });
+    expect(paid).toMatchObject({ status: 'PAID', feePaisa: 31_675n, cardHint: 'Visa •••1005', refundStatus: null });
     expect(paid.paidAt).toBeInstanceOf(Date);
   });
 

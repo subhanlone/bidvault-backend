@@ -98,10 +98,10 @@ describe('the refund emails', () => {
   };
 
   it('a refund email tells the buyer where the money went, and the seller only why', async () => {
-    await email.sendSaleRefundedEmail(buyer, seller, { auctionTitle: 'Vintage Lamp', by: 'admin', sale, deposit: null });
+    await email.sendSaleRefundedEmail(buyer, seller, { auctionTitle: 'Vintage Lamp', by: 'admin', sale, states: {}, deposit: null });
 
     const toBuyer = htmlTo(buyer.email);
-    for (const text of ['JazzCash 0300•••567', 'The item was not sent, so BidVault refunded you', 'Seller unreachable', 'RFD-abcdefghijkl', 'PAY-abc123', 'Immediately (simulated: no real money moves)', 'Back to', 'Expected']) {
+    for (const text of ['JazzCash 0300•••567', 'The item was not sent, so BidVault decided to refund you', 'Seller unreachable', 'RFD-abcdefghijkl', 'PAY-abc123', 'Immediately (simulated: no real money moves)', 'Back to', 'Expected']) {
       expect(toBuyer).toContain(text);
     }
     const toSeller = htmlTo(seller.email);

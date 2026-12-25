@@ -107,6 +107,10 @@ export const NotificationType = z
     'DEPOSIT_RETURNED',
     'DEPOSIT_FORFEITED',
     'DEPOSIT_NEEDS_ADMIN',
+    // A sale's Safepay payment.
+    'PAYMENT_RETURNING',
+    'PAYMENT_RETURNED',
+    'PAYMENT_NEEDS_ADMIN',
   ])
   .meta({
     id: 'NotificationType',
@@ -459,16 +463,19 @@ export const SellerReviewsDto = z
   })
   .meta({ id: 'SellerReviews' });
 
-// How a sale was paid (all simulated) and why it was refunded. Built per viewer by
-// services/refund-summary.ts: the seller never receives accountHint, bankTransferReference,
-// paidTo or expectedArrival.
+// How a sale was paid (SAFEPAY on Safepay's page, the others simulated) and why it was refunded. Built
+// per viewer by services/refund-summary.ts: the seller never receives accountHint,
+// bankTransferReference, paidTo, expectedArrival, state or depositState.
 export const PaymentMethod = z
-  .enum(['CARD', 'JAZZCASH', 'EASYPAISA', 'BANK_TRANSFER'])
+  .enum(['CARD', 'JAZZCASH', 'EASYPAISA', 'BANK_TRANSFER', 'SAFEPAY'])
   .meta({ id: 'PaymentMethod' });
 export const RefundReason = z
   .enum(['NOT_SHIPPED_SELLER', 'NOT_SHIPPED_ADMIN', 'NOT_SHIPPED_AUTO', 'DISPUTE_UPHELD', 'LISTING_TAKEN_DOWN'])
   .meta({ id: 'RefundReason' });
 export const RefundedBy = z.enum(['SELLER', 'ADMIN', 'SYSTEM']).meta({ id: 'RefundedBy' });
+
+/** Of money going back through Safepay: queued, sent by Safepay, or stuck until an admin sees to it. */
+export const RefundState = z.enum(['ON_ITS_WAY', 'SENT', 'DELAYED']).meta({ id: 'RefundState' });
 
 /** How a paid sale was paid. A sale paid before methods existed shows as CARD with no hint. */
 export const PaymentInfoDto = z
@@ -484,7 +491,7 @@ export const PaymentInfoDto = z
 
 /**
  * A refunded sale explained. A refund made before the refund record existed carries only amount
- * and paymentReference. paidTo and expectedArrival are for the buyer and admins only.
+ * and paymentReference. paidTo, expectedArrival and the two states are for the buyer and admins only.
  */
 export const RefundSummaryDto = z
   .object({
@@ -492,6 +499,10 @@ export const RefundSummaryDto = z
     amount: z.number().int(),
     /** The part of `amount` that is the buyer's deposit, when there was one: it goes back through Safepay, and `paidTo` is about the rest. */
     depositAmount: z.number().int().optional(),
+    /** How far the part that is not the deposit is. Absent when it was not paid on Safepay: nothing is sent then. */
+    state: RefundState.optional(),
+    /** How far the deposit is. */
+    depositState: RefundState.optional(),
     reason: RefundReason.optional(),
     /** The reason in plain words, worded for the viewer. */
     reasonText: z.string().optional(),
@@ -504,7 +515,7 @@ export const RefundSummaryDto = z
     paymentReference: z.string().optional(),
     /** Where the money went back to: "JazzCash 0300•••567", "Visa •••4242", "Bank transfer (ref …)". */
     paidTo: z.string().optional(),
-    /** Typical timing for the method, marked as simulated. */
+    /** Typical timing for the method; marked as simulated where it is. */
     expectedArrival: z.string().optional(),
   })
   .meta({ id: 'RefundSummary' });
@@ -704,14 +715,17 @@ export const AdminTransactionDto = z
   })
   .meta({ id: 'AdminTransaction' });
 
-/** A bidder's deposit payment the worker could not send back (GET /admin/deposit-returns). */
+/** A Safepay payment the worker could not send back: a bidder's deposit, or what a winner paid for a sale (GET /admin/deposit-returns). */
 export const StuckDepositReturnDto = z
   .object({
+    /** What it was paid for. */
+    kind: z.enum(['DEPOSIT', 'SALE']),
     paymentId: z.string(),
     auctionId: z.string(),
     auctionTitle: z.string(),
+    /** Who paid it: the bidder, or the sale's winner at the time. */
     bidderName: z.string(),
-    /** The deposit that was asked for. When Safepay took another sum, `lastError` says which. */
+    /** The sum that was asked for. When Safepay took another sum, `lastError` says which. */
     amount: z.number().int(),
     /** Safepay's own name for the payment, to find it in their dashboard. */
     tracker: z.string(),

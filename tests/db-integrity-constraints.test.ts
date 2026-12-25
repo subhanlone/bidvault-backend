@@ -350,6 +350,37 @@ describe('bidder deposits', () => {
     const other = await deposit({ bidderId: w.otherBuyer.id });
     await payment(other.id);
   });
+
+  // 20261228120000_sale_payments.
+  const salePayment = (overrides: Record<string, unknown> = {}) =>
+    prisma.safepayPayment.create({
+      data: { transactionId: w.transactionId, payerId: w.buyer.id, tracker: `track_probe_${++trackers}`, amountPaisa: 500_000, ...overrides },
+    });
+
+  it('a Safepay payment belongs to a deposit, or to a sale and the person paying for it', async () => {
+    const { id } = await deposit();
+    const owner = 'SafepayPayment_owner_check';
+    await expectRefusedBy(salePayment({ transactionId: undefined, payerId: undefined }), owner);
+    await expectRefusedBy(salePayment({ depositId: id }), owner);
+    await expectRefusedBy(salePayment({ payerId: undefined }), owner);
+    await expectRefusedBy(payment(id, { payerId: w.buyer.id }), owner);
+    await payment(id);
+    await salePayment();
+  });
+
+  it('a buyer has at most one OPEN payment for a sale; a new buyer of the same sale has their own', async () => {
+    await salePayment({ status: 'CLOSED' });
+    await salePayment({ status: 'CLOSED' });
+    await salePayment();
+    await expect(salePayment()).rejects.toMatchObject({ code: 'P2002' });
+    await salePayment({ payerId: w.otherBuyer.id });
+  });
+
+  it('a payment can be as large as the highest bid', async () => {
+    const { id } = await salePayment({ amountPaisa: 200_000_000_000 });
+    const { amountPaisa } = await prisma.safepayPayment.findUniqueOrThrow({ where: { id } });
+    expect(Number(amountPaisa)).toBe(200_000_000_000);
+  });
 });
 
 describe('the settings API refuses a number the database cannot store', () => {

@@ -120,6 +120,14 @@ hand-written in that migration, and `prisma migrate diff` (the CI drift gate) ne
   `finalAmount`. A second-chance offer re-targets a sale at a lower bid, so it must set
   `depositApplied` to 0 in the same UPDATE.
 
+### Sale payments (20261228120000_sale_payments)
+
+- **`SafepayPayment_owner_check`**: a payment belongs to a deposit, or to a sale together with its payer,
+  never both. The payer is stored because a second-chance offer gives the same sale row to another buyer.
+- **`SafepayPayment_one_open_per_sale_payer`**, a partial unique index: at most one OPEN payment per sale
+  and payer. Like the deposit's, its condition names `SafepayPaymentStatus`, so changing a value of that
+  enum means dropping and recreating both.
+
 ## Accepted limits
 
 - **Clock skew.** End Now sets `endTime` from the API's clock, and the database requires

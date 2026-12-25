@@ -3,6 +3,7 @@ import type { Prisma, RefundReason, TransactionStatus } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
 import { getPlatformSettings } from './settings.service.js';
 import { returnAppliedDeposit } from './deposit-outcome.service.js';
+import { returnSalePayment } from './sale-payment.service.js';
 import type { ReturningDeposit } from './deposit-texts.js';
 import { noteStandingChange, sellerStanding } from './seller-limit.service.js';
 import {
@@ -19,6 +20,7 @@ import {
   refundSummary,
   sellerRefundMessage,
   type PresentableSale,
+  type RefundStates,
   type RefundSummaryView,
 } from './refund-summary.js';
 
@@ -396,11 +398,11 @@ export async function resolveDispute(
 
     let refunds: ReturnType<typeof refundViews> | null = null;
     let refundedSale: PresentableSale | null = null;
+    let states: RefundStates = {};
     let returnedDeposit: ReturningDeposit | null = null;
     if (resolution === 'REFUND') {
-      // A pure status flip — a dispute is only reachable from SHIPPED, so no payout has ever
-      // fired for this transaction, and the gateway never actually moved money to begin with.
-      // There is nothing to reverse.
+      // A dispute is only reachable from SHIPPED, so no payout has ever fired for this sale and none
+      // needs reversing. What the buyer paid on Safepay is queued to go back below.
       // B5 PR 3a: every refunded paid sale is a defect, which can bring the monthly limit back.
       const standingBefore = await sellerStanding(tx, sale.sellerId);
       const written = await tx.auctionTransaction.update({
@@ -409,12 +411,13 @@ export async function resolveDispute(
         select: PRESENTABLE_SELECT,
       });
       await noteStandingChange(tx, sale.sellerId, standingBefore);
+      states = justQueued(await returnSalePayment(tx, sale, new Date()));
       returnedDeposit = await returnAppliedDeposit(
         tx,
         { auctionId: dispute.transaction.auctionId, winnerId: sale.winnerId, title: dispute.transaction.auction.title },
         new Date(),
       );
-      refunds = refundViews(written);
+      refunds = refundViews(written, states);
       refundedSale = written;
     }
 
@@ -426,7 +429,7 @@ export async function resolveDispute(
               {
                 userId: dispute.transaction.winnerId,
                 type: 'DISPUTE_RESOLVED',
-                title: 'Dispute resolved — refunded',
+                title: refunds.buyerRefund.state ? 'Dispute resolved — your refund is on its way' : 'Dispute resolved — refunded',
                 message: buyerRefundMessage(title, refunds.buyerRefund, returnedDeposit),
               },
               {
@@ -458,6 +461,7 @@ export async function resolveDispute(
       seller: dispute.transaction.seller,
       payout,
       refundedSale,
+      states,
       returnedDeposit,
     };
   });
@@ -471,6 +475,7 @@ export async function resolveDispute(
         resolution: 'REFUNDED',
         note,
         sale: outcome.refundedSale,
+        states: outcome.states,
         deposit: outcome.returnedDeposit,
       }),
       `dispute-resolved-refunded (${outcome.transactionId})`,
@@ -509,8 +514,9 @@ export async function resolveDispute(
 // to ship it or refund, after which the worker refunds the buyer. The seller may refund at any
 // time before shipping, an admin may refund any paid, unshipped sale, and a takedown does.
 //
-// A refund here is a status flip, the same as a dispute refund: the gateway never moved money,
-// and the seller is paid only at DELIVERED, so a COMPLETED sale has no payout to reverse.
+// A refund here is a status flip, the same as a dispute refund, and queues what the buyer paid on
+// Safepay to go back (the old simulated gateway never moved money). The seller is paid only at
+// DELIVERED, so a COMPLETED sale has no payout to reverse.
 // ---------------------------------------------------------------------------
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -662,6 +668,7 @@ export type RefundedSale = {
   seller: { email: string; name: string };
   /** The row just written, for the e-mails, which word each side from it themselves. */
   sale: PresentableSale;
+  states: RefundStates;
   /** The buyer's deposit, if one counted toward the price and is going back with the rest. */
   deposit: ReturningDeposit | null;
 };
@@ -682,9 +689,12 @@ const PRESENTABLE_SELECT = {
   refundNote: true,
 } satisfies Prisma.AuctionTransactionSelect;
 
+/** Of a refund decided this moment: money that goes back through Safepay has only been queued. */
+const justQueued = (throughSafepay: boolean): RefundStates => (throughSafepay ? { state: 'ON_ITS_WAY' } : {});
+
 /** Both sides' views of a refund just written. Throws if the row is not REFUNDED: a caller bug. */
-function refundViews(row: PresentableSale): { buyerRefund: RefundSummaryView; sellerRefund: RefundSummaryView } {
-  const buyerRefund = refundSummary(row, 'buyer');
+function refundViews(row: PresentableSale, states: RefundStates): { buyerRefund: RefundSummaryView; sellerRefund: RefundSummaryView } {
+  const buyerRefund = refundSummary(row, 'buyer', states);
   const sellerRefund = refundSummary(row, 'seller');
   if (!buyerRefund || !sellerRefund) throw new Error('refundViews: the sale is not REFUNDED');
   return { buyerRefund, sellerRefund };
@@ -734,8 +744,9 @@ export async function refundLockedSale(
   // money went, why, who, when and the references for the buyer; never the buyer's account for
   // the seller.
   const title = sale.auction.title;
+  const states = justQueued(await returnSalePayment(tx, { id: transactionId, winnerId: sale.winnerId }, new Date()));
   const deposit = await returnAppliedDeposit(tx, { auctionId: sale.auctionId, winnerId: sale.winnerId, title }, new Date());
-  const { buyerRefund, sellerRefund } = refundViews(sale);
+  const { buyerRefund, sellerRefund } = refundViews(sale, states);
   const sellerNotice: Prisma.NotificationCreateManyInput = {
     userId: sale.sellerId,
     type: 'SALE_REFUNDED',
@@ -747,7 +758,7 @@ export async function refundLockedSale(
       {
         userId: sale.winnerId,
         type: 'SALE_REFUNDED',
-        title: 'Purchase refunded',
+        title: buyerRefund.state ? 'Your refund is on its way' : 'Purchase refunded',
         message: buyerRefundMessage(title, buyerRefund, deposit),
       },
       ...(actor.by === 'seller' ? [] : [sellerNotice]),
@@ -756,7 +767,7 @@ export async function refundLockedSale(
 
   return {
     transactionId, auctionTitle: title, finalAmount: sale.finalAmount, buyer: sale.winner, seller: sale.seller,
-    sale, deposit,
+    sale, states, deposit,
   };
 }
 
@@ -767,6 +778,7 @@ export function announceRefund(refunded: RefundedSale, actor: RefundActor): void
       auctionTitle: refunded.auctionTitle,
       by: actor.by,
       sale: refunded.sale,
+      states: refunded.states,
       deposit: refunded.deposit,
     }),
     `sale-refunded (${refunded.transactionId})`,

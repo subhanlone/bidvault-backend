@@ -47,7 +47,7 @@ describe('startDepositCheckout', () => {
     expect(result).toEqual({ kind: 'ok', checkoutUrl: expect.stringContaining('https://safepay.test/checkout/track_made_') as string });
     const [deposit] = await prisma.auctionDeposit.findMany({ include: { payments: true } });
     expect(deposit).toMatchObject({ auctionId: id, bidderId: w.buyer.id, amount: 5_000, status: 'PENDING' });
-    expect(deposit.payments).toEqual([expect.objectContaining({ status: 'OPEN', amountPaisa: 500_000 })]);
+    expect(deposit.payments).toEqual([expect.objectContaining({ status: 'OPEN', amountPaisa: 500_000n })]);
     expect(createTracker).toHaveBeenCalledExactlyOnceWith({ amountPkr: 5_000, depositId: deposit.id });
     expect(createCheckoutUrl).toHaveBeenCalledWith({
       tracker: deposit.payments[0].tracker,

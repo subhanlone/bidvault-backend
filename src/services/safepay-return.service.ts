@@ -1,13 +1,13 @@
 import type { Prisma, SafepayPayment } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
-import { notifyAdmins } from './deposit.service.js';
 import { pkr } from './deposit-texts.js';
-import { fetchTracker, refundPayment } from './safepay.service.js';
+import { fetchTracker, refundPayment, toRupees } from './safepay.service.js';
+import { notifyAdmins, type PaymentKind } from './safepay-payment.service.js';
 
 /**
- * Sending deposits back through Safepay (design doc 2026-12-23, section 6.7). A payment is due when its
- * refundStatus is PENDING and its time has come; the worker's sweep is the queue, so nothing is lost
- * while Redis is down.
+ * Sending money back through Safepay, a deposit's or a sale's (design docs 2026-12-23, section 6.7, and
+ * 2026-12-25, section 6.3). A payment is due when its refundStatus is PENDING and its time has come; the
+ * worker's sweep is the queue, so nothing is lost while Redis is down.
  *
  * "Returned" is only ever written after Safepay has said so, or an admin has. Safepay is never called
  * while a row lock is held.
@@ -18,6 +18,26 @@ export const RETURN_RETRY_DELAYS_MS = [5, 15, 60, 180, 480].map((m) => m * 60_00
 const MAX_TRIES = RETURN_RETRY_DELAYS_MS.length + 1;
 
 const BATCH = 50;
+
+/** What a payment was for, and whose it was. */
+type Owner = { kind: PaymentKind; id: string; auctionId: string; title: string; person: { id: string; name: string } };
+
+const withOwner = {
+  deposit: { select: { id: true, auctionId: true, auction: { select: { title: true } }, bidder: { select: { id: true, name: true } } } },
+  transaction: { select: { id: true, auctionId: true, auction: { select: { title: true } } } },
+  payer: { select: { id: true, name: true } },
+} satisfies Prisma.SafepayPaymentInclude;
+
+function ownerOf({ id, deposit, transaction, payer }: Prisma.SafepayPaymentGetPayload<{ include: typeof withOwner }>): Owner {
+  if (deposit) return { kind: 'DEPOSIT', id: deposit.id, auctionId: deposit.auctionId, title: deposit.auction.title, person: deposit.bidder };
+  if (transaction && payer) return { kind: 'SALE', id: transaction.id, auctionId: transaction.auctionId, title: transaction.auction.title, person: payer };
+  throw new Error(`Safepay payment ${id} belongs to nothing.`); // SafepayPayment_owner_check refuses such a row
+}
+
+const findOwner = async (db: Prisma.TransactionClient, paymentId: string): Promise<Owner> =>
+  ownerOf(await db.safepayPayment.findUniqueOrThrow({ where: { id: paymentId }, include: withOwner }));
+
+const nameOf = (kind: PaymentKind) => (kind === 'SALE' ? 'payment' : 'deposit payment');
 
 export async function processDueReturns(now = new Date()): Promise<{ done: number; retrying: number; needsAdmin: number }> {
   const due = await prisma.safepayPayment.findMany({
@@ -39,7 +59,7 @@ export async function processDueReturns(now = new Date()): Promise<{ done: numbe
       if (claimed.count === 0) continue;
       counts[await sendBack(payment, tries)]++;
     } catch (err) {
-      console.error(`[deposit] return: payment ${payment.id} failed: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`[safepay] return: payment ${payment.id} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   return counts;
@@ -57,8 +77,8 @@ async function sendBack(payment: SafepayPayment, tries: number): Promise<'done' 
     paisa = back.amountPaisa;
   }
   await prisma.$transaction(async (tx) => {
-    await finishReturn(tx, payment, 'PENDING', {}, (title) =>
-      `Safepay has returned your deposit payment of ${pkr(paisa / 100)} for "${title}" ` +
+    await finishReturn(tx, payment, 'PENDING', {}, ({ kind, title }) =>
+      `Safepay has returned your ${nameOf(kind)} of ${pkr(toRupees(paisa))} for "${title}" ` +
       (payment.cardHint ? `to your ${payment.cardHint}. Your bank may take a few days to show it.` : 'to the way you paid. It may take a few days to arrive.'));
   });
   return 'done';
@@ -78,7 +98,7 @@ async function refundInFull(tracker: string): Promise<number> {
 }
 
 async function recordFailure(payment: SafepayPayment, tries: number, message: string): Promise<'retrying' | 'needsAdmin'> {
-  console.error(`[deposit] return: payment ${payment.id}, try ${tries} of ${MAX_TRIES}: ${message}`);
+  console.error(`[safepay] return: payment ${payment.id}, try ${tries} of ${MAX_TRIES}: ${message}`);
   const givingUp = tries >= MAX_TRIES;
   // A payment of the wrong amount was never counted as PAID. What is written on it says how much was
   // really paid, and an admin sending it back by hand needs that more than the latest failure.
@@ -89,13 +109,15 @@ async function recordFailure(payment: SafepayPayment, tries: number, message: st
       data: { refundLastError: wrongAmount ?? message.slice(0, 300), ...(givingUp ? { refundStatus: 'NEEDS_ADMIN' as const, refundNextTryAt: null } : {}) },
     });
     if (count === 0 || !givingUp) return;
-    const { auction } = await tx.auctionDeposit.findUniqueOrThrow({ where: { id: payment.depositId }, select: { auction: { select: { title: true } } } });
+    const { kind, title } = await findOwner(tx, payment.id);
+    const what = kind === 'SALE' ? 'A payment' : 'A deposit';
     await notifyAdmins(
       tx,
-      'A deposit could not be sent back',
+      kind,
+      `${what} could not be sent back`,
       (wrongAmount
-        ? `${wrongAmount} It was for "${auction.title}" and could not be sent back after ${tries} tries. `
-        : `A deposit of ${pkr(payment.amountPaisa / 100)} for "${auction.title}" could not be sent back after ${tries} tries (Safepay payment ${payment.tracker}). `) +
+        ? `${wrongAmount} It was for "${title}" and could not be sent back after ${tries} tries. `
+        : `${what} of ${pkr(toRupees(payment.amountPaisa))} for "${title}" could not be sent back after ${tries} tries (Safepay payment ${payment.tracker}). `) +
         'Check it in the Safepay dashboard before you send any money by hand, then try again or mark it done in Transactions.',
     );
   });
@@ -104,33 +126,39 @@ async function recordFailure(payment: SafepayPayment, tries: number, message: st
 
 /**
  * The money is back: the payment, the deposit once none of its payments is still on its way, and the
- * bidder's notice. Only from the given state, so of two runs one finishes it. A second payment for a
- * deposit that still counts goes back without touching that deposit.
+ * payer's notice. Only from the given state, so of two runs one finishes it. A second payment for a
+ * deposit that still counts goes back without touching that deposit, and a sale was already moved on by
+ * whatever sent its payment back.
  */
 async function finishReturn(
   tx: Prisma.TransactionClient,
-  payment: Pick<SafepayPayment, 'id' | 'depositId'>,
+  payment: Pick<SafepayPayment, 'id'>,
   from: 'PENDING' | 'NEEDS_ADMIN',
   by: { refundResolvedByAdminId?: string },
-  message: (title: string) => string,
+  message: (owner: Owner) => string,
 ): Promise<boolean> {
-  // Deposit, then payment: the order every path takes.
-  await tx.$queryRaw`SELECT id FROM "AuctionDeposit" WHERE id = ${payment.depositId} FOR UPDATE`;
+  const owner = await findOwner(tx, payment.id);
+  // What it was for, then the payment: the order every path takes.
+  if (owner.kind === 'DEPOSIT') await tx.$queryRaw`SELECT id FROM "AuctionDeposit" WHERE id = ${owner.id} FOR UPDATE`;
+  else await tx.$queryRaw`SELECT id FROM "AuctionTransaction" WHERE id = ${owner.id} FOR UPDATE`;
   const { count } = await tx.safepayPayment.updateMany({
     where: { id: payment.id, refundStatus: from },
     data: { refundStatus: 'DONE', refundedAt: new Date(), refundNextTryAt: null, refundLastError: null, ...by },
   });
   if (count === 0) return false;
-  await tx.auctionDeposit.updateMany({
-    where: { id: payment.depositId, status: 'RETURNING', payments: { none: { refundStatus: { in: ['PENDING', 'NEEDS_ADMIN'] } } } },
-    data: { status: 'RETURNED' },
-  });
-  const deposit = await tx.auctionDeposit.findUniqueOrThrow({
-    where: { id: payment.depositId },
-    select: { bidderId: true, auction: { select: { title: true } } },
-  });
+  if (owner.kind === 'DEPOSIT') {
+    await tx.auctionDeposit.updateMany({
+      where: { id: owner.id, status: 'RETURNING', payments: { none: { refundStatus: { in: ['PENDING', 'NEEDS_ADMIN'] } } } },
+      data: { status: 'RETURNED' },
+    });
+  }
   await tx.notification.create({
-    data: { userId: deposit.bidderId, type: 'DEPOSIT_RETURNED', title: 'Your deposit payment was returned', message: message(deposit.auction.title) },
+    data: {
+      userId: owner.person.id,
+      type: owner.kind === 'SALE' ? 'PAYMENT_RETURNED' : 'DEPOSIT_RETURNED',
+      title: `Your ${nameOf(owner.kind)} was returned`,
+      message: message(owner),
+    },
   });
   return true;
 }
@@ -143,19 +171,23 @@ export async function listStuckReturns() {
   const payments = await prisma.safepayPayment.findMany({
     where: { refundStatus: 'NEEDS_ADMIN' },
     orderBy: { createdAt: 'asc' },
-    include: { deposit: { select: { auctionId: true, auction: { select: { title: true } }, bidder: { select: { name: true } } } } },
+    include: withOwner,
   });
-  return payments.map((p) => ({
-    paymentId: p.id,
-    auctionId: p.deposit.auctionId,
-    auctionTitle: p.deposit.auction.title,
-    bidderName: p.deposit.bidder.name,
-    amount: p.amountPaisa / 100,
-    tracker: p.tracker,
-    tries: p.refundTries,
-    lastError: p.refundLastError,
-    createdAt: p.createdAt.toISOString(),
-  }));
+  return payments.map((p) => {
+    const owner = ownerOf(p);
+    return {
+      kind: owner.kind,
+      paymentId: p.id,
+      auctionId: owner.auctionId,
+      auctionTitle: owner.title,
+      bidderName: owner.person.name,
+      amount: toRupees(p.amountPaisa),
+      tracker: p.tracker,
+      tries: p.refundTries,
+      lastError: p.refundLastError,
+      createdAt: p.createdAt.toISOString(),
+    };
+  });
 }
 
 /** Back in line, with all its tries again. The worker's next sweep sends it. */
@@ -166,7 +198,7 @@ export async function retryReturn(paymentId: string, adminId: string): Promise<A
       data: { refundStatus: 'PENDING', refundTries: 0, refundNextTryAt: new Date() },
     });
     if (count === 0) return false;
-    await auditReturn(tx, payment, adminId, 'DEPOSIT_RETURN_RETRIED');
+    await auditReturn(tx, payment, adminId, 'RETRIED');
     return true;
   });
 }
@@ -175,10 +207,10 @@ export async function retryReturn(paymentId: string, adminId: string): Promise<A
 export async function markReturnDone(paymentId: string, adminId: string, note: string): Promise<AdminReturnResult> {
   return decideReturn(paymentId, async (tx, payment) => {
     // A payment of the wrong amount was never counted as PAID, and ours is not the sum that went back.
-    const sum = payment.status === 'PAID' ? ` of ${pkr(payment.amountPaisa / 100)}` : '';
-    const finished = await finishReturn(tx, payment, 'NEEDS_ADMIN', { refundResolvedByAdminId: adminId }, (title) =>
-      `BidVault has returned your deposit payment${sum} for "${title}".`);
-    if (finished) await auditReturn(tx, payment, adminId, 'DEPOSIT_RETURN_MARKED_DONE', note);
+    const sum = payment.status === 'PAID' ? ` of ${pkr(toRupees(payment.amountPaisa))}` : '';
+    const finished = await finishReturn(tx, payment, 'NEEDS_ADMIN', { refundResolvedByAdminId: adminId }, ({ kind, title }) =>
+      `BidVault has returned your ${nameOf(kind)}${sum} for "${title}".`);
+    if (finished) await auditReturn(tx, payment, adminId, 'MARKED_DONE', note);
     return finished;
   });
 }
@@ -196,12 +228,16 @@ async function auditReturn(
   tx: Prisma.TransactionClient,
   payment: SafepayPayment,
   adminId: string,
-  action: 'DEPOSIT_RETURN_RETRIED' | 'DEPOSIT_RETURN_MARKED_DONE',
+  what: 'RETRIED' | 'MARKED_DONE',
   note?: string,
 ): Promise<void> {
+  const { kind, id } = await findOwner(tx, payment.id);
   await tx.auditLog.create({
     data: {
-      actorUserId: adminId, action, entityType: 'AuctionDeposit', entityId: payment.depositId,
+      actorUserId: adminId, entityId: id,
+      ...(kind === 'SALE'
+        ? { action: `PAYMENT_RETURN_${what}` as const, entityType: 'AuctionTransaction' as const }
+        : { action: `DEPOSIT_RETURN_${what}` as const, entityType: 'AuctionDeposit' as const }),
       metadata: { paymentId: payment.id, ...(note ? { note } : {}) },
     },
   });
