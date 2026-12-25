@@ -497,7 +497,14 @@ const documentInput = {
     // StuckDepositReturn gains required kind (DEPOSIT or SALE), and GET /admin/deposit-returns and its
     // retry and mark-done cover both. NotificationType gains PAYMENT_RETURNING, PAYMENT_RETURNED and
     // PAYMENT_NEEDS_ADMIN (an open set).
-    version: '14.7.0',
+    //
+    // 14.8.0, 2026-12-25, minor (additive): the winner can pay on Safepay. New: POST
+    // /payments/{transactionId}/checkout and .../confirm (SalePaymentStatus). /pay is unchanged.
+    // WonTransaction gains optional deliveryAddress and deliveryPhone, the buyer's own. Behaviour: the
+    // delivery address and phone in my-sales, seller items and the seller's invoice are absent until the
+    // sale is paid, because a checkout now saves them before that. An unpaid sale is not voided while its
+    // buyer may still be on Safepay's page.
+    version: '14.8.0',
     description:
       'Auction platform API. Generated from the Zod schemas the server actually validates ' +
       'and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\n' +
@@ -1482,6 +1489,44 @@ const documentInput = {
           403: forbidden,
           404: notFound,
           409: errBody('The transaction is already paid, or can no longer be paid (it was voided)'),
+        },
+      },
+    },
+    '/payments/{transactionId}/checkout': {
+      post: {
+        tags: ['Payments'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          "Start paying for a won sale: saves where the item goes and answers a link to Safepay's page, good for an hour. " +
+          'Asking again gives a new link to the same payment. Safepay sends the buyer back to My Wins with ' +
+          '?sale={transactionId} and payment=return or payment=cancelled',
+        requestParams: { path: z.object({ transactionId: z.string() }) },
+        requestBody: jsonRequest(R.checkoutSaleSchema),
+        responses: {
+          200: okBody(z.object({ checkoutUrl: z.string() }), 'Where to pay'),
+          400: badRequest,
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
+          409: errBody('The sale is already paid, can no longer be paid, its time to pay has passed, or an earlier payment is being checked'),
+          502: errBody('Safepay could not start the payment, or refused it'),
+          503: errBody('Safepay is not configured'),
+        },
+      },
+    },
+    '/payments/{transactionId}/confirm': {
+      post: {
+        tags: ['Payments'],
+        security: [{ bearerAuth: [] }],
+        summary:
+          "Ask Safepay about the caller's own payment for a sale and answer where it stands, also for a sale that has " +
+          'since gone to another bidder. While Safepay cannot be reached the answer is what is stored. Safe to repeat',
+        requestParams: { path: z.object({ transactionId: z.string() }) },
+        responses: {
+          200: okBody(z.object({ transactionId: z.string(), payment: S.SalePaymentStatus }), 'Where the payment stands'),
+          401: unauthorized,
+          403: forbidden,
+          404: notFound,
         },
       },
     },

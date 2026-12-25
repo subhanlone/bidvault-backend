@@ -692,6 +692,21 @@ describe('payments', () => {
     expect(res.body).toMatchObject(failureContaining('already'));
   });
 
+  // Behaviour: tests/sale-payment-routes.test.ts. Safepay is not configured in this file.
+  it('POST /payments/{transactionId}/checkout: 503 while Safepay is not configured', async () => {
+    hit('post', '/payments/{transactionId}/checkout');
+    const res = await request(app).post(api(`/payments/${w.transactionId}/checkout`)).set(auth(w.buyer.token))
+      .send({ deliveryAddress: '123 Test Street, Karachi', deliveryPhone: '03001234567' });
+    expect(res.status).toBe(503);
+  });
+
+  it('POST /payments/{transactionId}/confirm', async () => {
+    hit('post', '/payments/{transactionId}/confirm');
+    const res = await request(app).post(api(`/payments/${w.transactionId}/confirm`)).set(auth(w.buyer.token));
+    expect(res.status).toBe(200);
+    expect(resData(res)).toEqual({ transactionId: w.transactionId, payment: 'NONE' });
+  });
+
   it('GET /payments/earnings', async () => {
     hit('get', '/payments/earnings');
     const res = await request(app).get(api('/payments/earnings')).set(auth(w.seller.token));

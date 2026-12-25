@@ -151,7 +151,7 @@ The API and the worker need the same two keys. The worker runs the daily KYC swe
 ended account are purged five years later, and photos no submission points at are deleted after
 24 hours. See [MIGRATIONS.md](./MIGRATIONS.md) for the constraints Prisma cannot see.
 
-## Bidder deposit (Safepay)
+## Safepay: bidder deposits and paying for a won sale
 
 A bidder pays a deposit on Safepay's page before the first bid on an auction. Off by default: with no
 `SAFEPAY_*` variables, new auctions need no deposit. The API and the worker need the same values;
@@ -165,6 +165,8 @@ A bidder pays a deposit on Safepay's page before the first bid on an auction. Of
 - A winner who does not pay in time loses it: 90% to the seller's earnings, 10% to BidVault.
 - The amount is copied onto the auction when it is created, so turning this on or off never changes a
   running auction.
+- The winner pays the rest of the price on Safepay's page too (`POST /payments/{id}/checkout`). An unpaid sale is
+  not voided while its buyer may still be paying there, and the deposit goes back if Safepay never let them pay.
 - Safepay cannot call `localhost`, so locally a payment is noticed when the bidder returns to the page, or
   by the worker's sweep within a minute.
 

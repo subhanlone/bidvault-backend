@@ -22,6 +22,12 @@ export const PAYABLE_STATUSES: TransactionStatus[] = ['PENDING', 'FAILED'];
 /** Paid for once, whatever happened since. A refund is not a reason to take a second payment. */
 export const PAID_STATUSES: TransactionStatus[] = ['COMPLETED', 'SHIPPED', 'DELIVERED', 'DISPUTED', 'REFUNDED'];
 
+/** Where the seller sends the item. Saved when the buyer starts to pay, and theirs to see once it is paid. */
+export const sellersDelivery = (sale: { status: TransactionStatus; deliveryAddress: string | null; deliveryPhone: string | null }) =>
+  PAID_STATUSES.includes(sale.status)
+    ? { deliveryAddress: sale.deliveryAddress ?? undefined, deliveryPhone: sale.deliveryPhone ?? undefined }
+    : {};
+
 type LockedSale = {
   id: string; auctionId: string; winnerId: string; finalAmount: number; depositApplied: number; status: TransactionStatus;
   paymentDueAt: Date | null; createdAt: Date; removed: boolean;
