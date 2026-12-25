@@ -114,6 +114,11 @@ export function paymentInfo(sale: PresentableSale, viewer: Viewer): PaymentInfoV
   return info;
 }
 
+/** Safepay's number for a payment leads to the buyer's payment there, so the seller does not get it. */
+export function paymentReferenceFor(sale: Pick<PresentableSale, 'paymentReference' | 'paymentMethod'>, viewer: Viewer): string | undefined {
+  return viewer === 'seller' && sale.paymentMethod === 'SAFEPAY' ? undefined : (sale.paymentReference ?? undefined);
+}
+
 /** The refund explained, or undefined unless the sale is REFUNDED. */
 export function refundSummary(sale: PresentableSale, viewer: Viewer, states: RefundStates = {}): RefundSummaryView | undefined {
   if (sale.status !== 'REFUNDED') return undefined;
@@ -128,11 +133,13 @@ export function refundSummary(sale: PresentableSale, viewer: Viewer, states: Ref
   if (sale.refundNote) view.note = sale.refundNote;
   if (sale.refundedAt) view.refundedAt = sale.refundedAt.toISOString();
   if (sale.refundReference) view.refundReference = sale.refundReference;
-  if (sale.paymentReference) view.paymentReference = sale.paymentReference;
+  const reference = paymentReferenceFor(sale, viewer);
+  if (reference) view.paymentReference = reference;
 
   if (viewer !== 'seller') {
     if (states.state) view.state = states.state;
-    if (states.depositState) view.depositState = states.depositState;
+    // A second-chance buyer's own deposit went back when they lost, and is no part of this refund.
+    if (states.depositState && sale.depositApplied > 0) view.depositState = states.depositState;
   }
 
   // Where the money went and when it lands: the buyer's business, and admins', never the seller's.

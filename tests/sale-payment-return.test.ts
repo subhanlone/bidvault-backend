@@ -118,11 +118,10 @@ describe('every way a paid sale is refunded sends its Safepay payment back, besi
     const earlier = await prisma.safepayPayment.create({
       data: {
         transactionId: sale.id, payerId: w.otherBuyer.id, tracker: 'track_earlier', amountPaisa: 1_600_000, status: 'PAID', paidAt: new Date(),
-        refundStatus: 'DONE', refundedAt: new Date(),
       },
     });
     await refundBySeller();
-    expect(await prisma.safepayPayment.findUniqueOrThrow({ where: { id: earlier.id } })).toMatchObject({ refundStatus: 'DONE' });
+    expect(await prisma.safepayPayment.findUniqueOrThrow({ where: { id: earlier.id } })).toMatchObject({ refundStatus: null });
   });
 });
 
@@ -230,7 +229,10 @@ describe('what people are told about the refund', () => {
     expect(title).toBe('Sale refunded');
     expect(message).toMatch(/^The buyer of "Sale Payment Probe" was refunded PKR 21,000, their PKR 5,000 deposit included\./);
     const { html } = await mailTo(w.seller.email);
-    for (const text of [message, html]) expect(text).not.toMatch(/•••|Safepay|on its way/);
+    for (const text of [message, html]) {
+      expect(text).not.toMatch(/•••|Safepay|on its way/);
+      expect(text).not.toContain(sale.tracker);
+    }
   });
 
   it('a refund by the old gateway is told as before', async () => {
@@ -274,6 +276,20 @@ describe('what people are told about the refund', () => {
         data: [{ ...twice, depositId, tracker: 'track_twice_1' }, { ...twice, transactionId: sale.id, payerId: w.buyer.id, tracker: 'track_twice_2' }],
       });
       expect(await refundIn(`/payments/${sale.id}/invoice`, w.buyer.token)).toMatchObject({ state: 'ON_ITS_WAY', depositState: 'ON_ITS_WAY' });
+    });
+
+    it('a deposit that never counted toward this sale is not mentioned', async () => {
+      // A second-chance buyer: their deposit went back when they lost the auction.
+      await prisma.auctionTransaction.update({ where: { id: sale.id }, data: { depositApplied: 0 } });
+      await setState(depositTracker, 'DONE');
+      const refund = await refundIn(`/payments/${sale.id}/invoice`, w.buyer.token);
+      expect(refund).toMatchObject({ amount: 21_000, state: 'ON_ITS_WAY' });
+      expect(refund).not.toHaveProperty('depositState');
+    });
+
+    it("Safepay's own number for the payment is the buyer's, not the seller's", async () => {
+      expect(JSON.stringify(await get(`/payments/${sale.id}/invoice`, w.buyer.token))).toContain(sale.tracker);
+      expect(JSON.stringify(await get(`/payments/${sale.id}/invoice`, w.seller.token))).not.toContain(sale.tracker);
     });
 
     it('the seller is told neither', async () => {

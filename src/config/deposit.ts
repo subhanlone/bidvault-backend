@@ -15,7 +15,7 @@ const SLABS = [
   { max: 200_000, deposit: 20_000 },
 ] as const;
 
-/** SafepayPayment.amountPaisa is a 4-byte integer: the most whole rupees it can hold. */
+/** The most a deposit can be, about PKR 21 million: what SafepayPayment.amountPaisa held as a 4-byte integer. */
 const MAX_DEPOSIT = Math.floor(2_147_483_647 / 100);
 
 /** What a bidder pays before the first bid, or null when the item is too cheap for any deposit. */

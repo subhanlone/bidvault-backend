@@ -16,7 +16,7 @@ import {
 } from '../../openapi/requests.js';
 import { dispatchEmail, sendPaymentCompletedEmail } from '../../services/email.service.js';
 import { charge, type ChargeInput } from '../../services/payment-gateway.service.js';
-import { paymentInfo, refundSummary, type Viewer } from '../../services/refund-summary.js';
+import { paymentInfo, paymentReferenceFor, refundSummary, type Viewer } from '../../services/refund-summary.js';
 import { refundStatesOf } from '../../services/sale-payment.service.js';
 import { getPlatformSettings, shipByAtFrom } from '../../services/settings.service.js';
 import { decodeCursor, parseLimit, slicePage } from '../../utils/pagination.js';
@@ -618,7 +618,7 @@ router.get(
       amountDue: tx.finalAmount - tx.depositApplied,
       paymentDueAt: paymentDueAtOf(tx),
       status: tx.status,
-      paymentReference: tx.paymentReference ?? undefined,
+      paymentReference: paymentReferenceFor(tx, viewer),
       deliveryAddress: tx.deliveryAddress ?? undefined,
       deliveryPhone: tx.deliveryPhone ?? undefined,
       createdAt: tx.createdAt.toISOString(),

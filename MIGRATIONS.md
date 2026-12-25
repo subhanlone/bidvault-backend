@@ -49,6 +49,11 @@ draining. The migration must accept what the old code writes.
 deployed code could write was already in the enum (checked against the full git history). Do not
 rely on that. When it cannot be shown, split the change.
 
+A connection opened before a column's type changed can also fail to read that table until its process
+restarts (`cached plan must not change result type`). `20261228120000_sale_payments` does this to
+`SafepayPayment`: until the old API and worker are replaced, starting or settling a deposit and the
+return sweep can fail. The sweeps repeat, so no money is lost, but check that the worker restarted.
+
 **Contract steps still to do.** None open. When an expand step leaves one, list it here (what
 was expanded, what is left, and when it can go), and remove the entry in the PR that does it.
 

@@ -491,7 +491,8 @@ export const PaymentInfoDto = z
 
 /**
  * A refunded sale explained. A refund made before the refund record existed carries only amount
- * and paymentReference. paidTo, expectedArrival and the two states are for the buyer and admins only.
+ * and paymentReference. paidTo, expectedArrival and the two states are for the buyer and admins only, and
+ * so is the paymentReference of a sale paid on Safepay.
  */
 export const RefundSummaryDto = z
   .object({

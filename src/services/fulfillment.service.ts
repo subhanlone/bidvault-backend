@@ -411,12 +411,12 @@ export async function resolveDispute(
         select: PRESENTABLE_SELECT,
       });
       await noteStandingChange(tx, sale.sellerId, standingBefore);
-      states = justQueued(await returnSalePayment(tx, sale, new Date()));
       returnedDeposit = await returnAppliedDeposit(
         tx,
         { auctionId: dispute.transaction.auctionId, winnerId: sale.winnerId, title: dispute.transaction.auction.title },
         new Date(),
       );
+      states = justQueued(await returnSalePayment(tx, sale, new Date()));
       refunds = refundViews(written, states);
       refundedSale = written;
     }
@@ -744,8 +744,8 @@ export async function refundLockedSale(
   // money went, why, who, when and the references for the buyer; never the buyer's account for
   // the seller.
   const title = sale.auction.title;
-  const states = justQueued(await returnSalePayment(tx, { id: transactionId, winnerId: sale.winnerId }, new Date()));
   const deposit = await returnAppliedDeposit(tx, { auctionId: sale.auctionId, winnerId: sale.winnerId, title }, new Date());
+  const states = justQueued(await returnSalePayment(tx, { id: transactionId, winnerId: sale.winnerId }, new Date()));
   const { buyerRefund, sellerRefund } = refundViews(sale, states);
   const sellerNotice: Prisma.NotificationCreateManyInput = {
     userId: sale.sellerId,
