@@ -65,7 +65,7 @@ const tracker = (state: string, more: Record<string, unknown> = {}) => ({
 describe('starting a payment', () => {
   it('asks for a tracker in paisa and returns its token', async () => {
     answer = () => ({ body: { data: { tracker: { token: 'track_new' } }, status: { message: 'success' } } });
-    await expect(createTracker({ amountPkr: 5_000, depositId: 'dep1' })).resolves.toBe('track_new');
+    await expect(createTracker({ amountPkr: 5_000, orderId: 'dep1' })).resolves.toBe('track_new');
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       method: 'POST',
@@ -81,7 +81,7 @@ describe('starting a payment', () => {
   });
 
   it('refuses an answer with no tracker in it', async () => {
-    await expect(createTracker({ amountPkr: 5_000, depositId: 'dep1' })).rejects.toBeInstanceOf(SafepayUnavailableError);
+    await expect(createTracker({ amountPkr: 5_000, orderId: 'dep1' })).rejects.toBeInstanceOf(SafepayUnavailableError);
   });
 
   const link = { tracker: 'track_new', returnUrl: 'http://localhost:5173/auctions/a1?deposit=return', cancelUrl: 'http://localhost:5173/auctions/a1?deposit=cancelled' };

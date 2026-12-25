@@ -79,6 +79,29 @@ describe('checkAccountDeletable', () => {
     expect(await checkAccountDeletable(w.otherBuyer.id)).toEqual({ allowed: true });
   });
 
+  it('refuses a buyer whose money BidVault still has to send back', async () => {
+    await finishOtherSale();
+    await prisma.bid.deleteMany({ where: { buyerId: w.otherBuyer.id } });
+    const payment = await prisma.safepayPayment.create({
+      data: {
+        transactionId: w.otherBuyerTransactionId, payerId: w.otherBuyer.id, tracker: 'track_deletion', amountPaisa: 100, status: 'PAID',
+        paidAt: new Date(), refundStatus: 'PENDING',
+      },
+    });
+    const set = (refundStatus: 'NEEDS_ADMIN' | 'DONE') => prisma.safepayPayment.update({ where: { id: payment.id }, data: { refundStatus } });
+    const refused = { allowed: false, reason: 'You have a payment on its way back to you. It must arrive before your account can be deleted.' };
+    expect(await checkAccountDeletable(w.otherBuyer.id)).toEqual(refused);
+    await set('NEEDS_ADMIN');
+    expect(await checkAccountDeletable(w.otherBuyer.id)).toEqual(refused);
+    await set('DONE');
+    expect(await checkAccountDeletable(w.otherBuyer.id)).toEqual({ allowed: true });
+
+    const stuck = await givenHeldDeposit((await givenDepositAuction(w)).id, w.otherBuyer.id);
+    await prisma.auctionDeposit.update({ where: { id: stuck.depositId }, data: { status: 'RETURNING' } });
+    await prisma.safepayPayment.update({ where: { id: stuck.paymentId }, data: { refundStatus: 'NEEDS_ADMIN' } });
+    expect(await checkAccountDeletable(w.otherBuyer.id)).toEqual(refused);
+  });
+
   it('refuses a seller with an active auction', async () => {
     const result = await checkAccountDeletable(w.seller.id);
     // expect.stringMatching returns `any` (an asymmetric matcher, not really a string) by

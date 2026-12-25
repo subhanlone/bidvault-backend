@@ -237,6 +237,9 @@ const payDelivery = {
   deliveryPhone: z.string().trim().min(7).max(20),
 };
 
+// Only where the item goes: how it is paid is chosen on Safepay's page.
+export const checkoutSaleSchema = z.object(payDelivery).meta({ id: 'CheckoutSaleRequest' });
+
 // JazzCash and Easypaisa take any Pakistani mobile number (03…, 92 3… or +92 3…, spaces and dashes
 // allowed), stored nowhere in full: it is normalised to 03XXXXXXXXX here and the gateway keeps only
 // a masked hint.

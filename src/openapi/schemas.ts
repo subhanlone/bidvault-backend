@@ -521,6 +521,13 @@ export const RefundSummaryDto = z
   })
   .meta({ id: 'RefundSummary' });
 
+/**
+ * Where the caller's own Safepay payment for a sale stands. NONE: nothing they can still pay on or that
+ * was paid, so they may start (again). OPEN: not paid yet. RETURNING and RETURNED: it was paid but could
+ * not count, and goes or went back. NEEDS_ADMIN: BidVault has to look at it first.
+ */
+export const SalePaymentStatus = z.enum(['NONE', 'OPEN', 'PAID', 'RETURNING', 'RETURNED', 'NEEDS_ADMIN']).meta({ id: 'SalePaymentStatus' });
+
 export const WonTransactionDto = z
   .object({
     transactionId: z.string(),
@@ -539,6 +546,9 @@ export const WonTransactionDto = z
     /** When an unpaid sale is cancelled, and its deposit kept. Absent once it is paid or over. */
     paymentDueAt: isoDateTime.optional(),
     status: TransactionStatus,
+    /** The buyer's own, as last given: to fill the payment form again. The seller sees them once it is paid. */
+    deliveryAddress: z.string().optional(),
+    deliveryPhone: z.string().optional(),
     /**
      * Why the most recent payment attempt failed, absent when none has.
      *

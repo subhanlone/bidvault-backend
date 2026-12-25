@@ -59,13 +59,18 @@ const IN_FULFILMENT: TransactionStatus[] = ['COMPLETED', 'SHIPPED', 'DISPUTED'];
  */
 export async function checkAccountDeletable(userId: string): Promise<DeleteGuardResult> {
   const eitherSide = { OR: [{ winnerId: userId }, { sellerId: userId }] };
-  const [activeAuctions, listingsInReview, liveBids, heldDeposits, awaitingPayment, inFulfilment] = await Promise.all([
+  const [activeAuctions, listingsInReview, liveBids, heldDeposits, awaitingPayment, inFulfilment, moneyComingBack] = await Promise.all([
     prisma.auction.count({ where: { sellerId: userId, status: 'ACTIVE' } }),
     prisma.listing.count({ where: { sellerId: userId, status: 'PENDING' } }),
     prisma.bid.count({ where: { buyerId: userId, auction: { status: 'ACTIVE' } } }),
     prisma.auctionDeposit.count({ where: { bidderId: userId, status: 'HELD' } }),
     prisma.auctionTransaction.count({ where: { status: { in: AWAITING_PAYMENT }, ...eitherSide } }),
     prisma.auctionTransaction.count({ where: { status: { in: IN_FULFILMENT }, ...eitherSide } }),
+    // A price can be large, and one Safepay will not send back is returned by hand, which needs the
+    // person. A deposit on its way needs nothing more from the account until that happens.
+    prisma.safepayPayment.count({
+      where: { OR: [{ payerId: userId, refundStatus: { in: ['PENDING', 'NEEDS_ADMIN'] } }, { deposit: { bidderId: userId }, refundStatus: 'NEEDS_ADMIN' }] },
+    }),
   ]);
 
   if (activeAuctions > 0) {
@@ -85,6 +90,9 @@ export async function checkAccountDeletable(userId: string): Promise<DeleteGuard
   }
   if (inFulfilment > 0) {
     return { allowed: false, reason: 'You have a purchase or sale that is paid but not finished (not yet shipped, not yet received, or disputed). It must be finished before your account can be deleted.' };
+  }
+  if (moneyComingBack > 0) {
+    return { allowed: false, reason: 'You have a payment on its way back to you. It must arrive before your account can be deleted.' };
   }
   return { allowed: true };
 }

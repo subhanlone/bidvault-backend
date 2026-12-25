@@ -10,7 +10,8 @@ vi.mock('../src/services/safepay.service.js', async (original) => (await import(
 const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { SafepayTrackerMissingError, SafepayUnavailableError } = await import('../src/services/safepay.service.js');
-const { confirmDeposit, settleDepositPayment, sweepOpenDepositPayments, viewerDeposit } = await import('../src/services/deposit.service.js');
+const { confirmDeposit, viewerDeposit } = await import('../src/services/deposit.service.js');
+const { settlePayment, sweepOpenPayments } = await import('../src/services/safepay-settle.service.js');
 const { cancelAuction } = await import('../src/services/auction-control.service.js');
 const { closeAuction } = await import('../src/workers/close-auction.js');
 const { seedWorld } = await import('./helpers/world.js');
@@ -39,12 +40,12 @@ const deposit = (id: string) => prisma.auctionDeposit.findUniqueOrThrow({ where:
 const payment = (id: string) => prisma.safepayPayment.findUniqueOrThrow({ where: { id } });
 const notices = (type: 'DEPOSIT_RETURNING' | 'DEPOSIT_NEEDS_ADMIN') => prisma.notification.findMany({ where: { type } });
 
-describe('settleDepositPayment', () => {
+describe('settlePayment', () => {
   it('paid at the very moment the auction ends: the money goes back, once, whichever comes first', async () => {
     const { id } = await givenDepositAuction(w);
     const open = await givenOpenDeposit(id, w.buyer.id);
     trackers.set(open.tracker, PAID);
-    await Promise.all([closeAuction(id), settleDepositPayment(open.tracker)]);
+    await Promise.all([closeAuction(id), settlePayment(open.tracker)]);
     // Noticed after the close it is late; noticed before, it was held and the close returned it.
     expect(await deposit(open.depositId)).toMatchObject({ status: 'RETURNING' });
     expect(await payment(open.paymentId)).toMatchObject({ status: 'PAID', refundStatus: 'PENDING', refundTries: 0 });
@@ -55,7 +56,7 @@ describe('settleDepositPayment', () => {
     const { id } = await givenDepositAuction(w);
     const open = await givenOpenDeposit(id, w.buyer.id);
     trackers.set(open.tracker, PAID);
-    await expect(settleDepositPayment(open.tracker)).resolves.toBe('held');
+    await expect(settlePayment(open.tracker)).resolves.toBe('held');
     expect(await deposit(open.depositId)).toMatchObject({ status: 'HELD' });
     const paid = await payment(open.paymentId);
     expect(paid).toMatchObject({ status: 'PAID', feePaisa: 31_675n, cardHint: 'Visa •••1005', refundStatus: null });
@@ -71,7 +72,7 @@ describe('settleDepositPayment', () => {
     const open = await givenOpenDeposit(id, w.buyer.id);
     await prisma.auction.update({ where: { id }, data });
     trackers.set(open.tracker, PAID);
-    await expect(settleDepositPayment(open.tracker)).resolves.toBe('returning');
+    await expect(settlePayment(open.tracker)).resolves.toBe('returning');
     expect(await deposit(open.depositId)).toMatchObject({ status: 'RETURNING' });
     const paid = await payment(open.paymentId);
     expect(paid).toMatchObject({ status: 'PAID', refundStatus: 'PENDING', refundTries: 0 });
@@ -87,7 +88,7 @@ describe('settleDepositPayment', () => {
     const held = await givenHeldDeposit(id, w.buyer.id);
     const second = await prisma.safepayPayment.create({ data: { depositId: held.depositId, tracker: 'track_second', amountPaisa: 500_000, status: 'CLOSED' } });
     trackers.set('track_second', PAID);
-    await expect(settleDepositPayment('track_second')).resolves.toBe('returning');
+    await expect(settlePayment('track_second')).resolves.toBe('returning');
     expect(await deposit(held.depositId)).toMatchObject({ status: 'HELD' });
     expect(await payment(held.paymentId)).toMatchObject({ refundStatus: null });
     expect(await payment(second.id)).toMatchObject({ status: 'PAID', refundStatus: 'PENDING' });
@@ -97,8 +98,8 @@ describe('settleDepositPayment', () => {
     const { id } = await givenDepositAuction(w);
     const open = await givenOpenDeposit(id, w.buyer.id);
     trackers.set(open.tracker, { ...PAID, ...wrong });
-    await expect(settleDepositPayment(open.tracker)).resolves.toBe('mismatch');
-    await expect(settleDepositPayment(open.tracker)).resolves.toBe('mismatch');
+    await expect(settlePayment(open.tracker)).resolves.toBe('mismatch');
+    await expect(settlePayment(open.tracker)).resolves.toBe('mismatch');
     expect(await deposit(open.depositId)).toMatchObject({ status: 'PENDING' });
     expect(await payment(open.paymentId)).toMatchObject({ status: 'CLOSED', refundStatus: 'NEEDS_ADMIN' });
     const told = await notices('DEPOSIT_NEEDS_ADMIN');
@@ -110,7 +111,7 @@ describe('settleDepositPayment', () => {
     const { id } = await givenDepositAuction(w);
     const open = await givenOpenDeposit(id, w.buyer.id);
     trackers.set(open.tracker, { state });
-    await expect(settleDepositPayment(open.tracker)).resolves.toBe('closed');
+    await expect(settlePayment(open.tracker)).resolves.toBe('closed');
     expect(await payment(open.paymentId)).toMatchObject({ status: 'CLOSED', refundStatus: null });
     expect(await deposit(open.depositId)).toMatchObject({ status: 'PENDING' });
   });
@@ -119,12 +120,12 @@ describe('settleDepositPayment', () => {
     const { id } = await givenDepositAuction(w);
     const open = await givenOpenDeposit(id, w.buyer.id);
     const before = await payment(open.paymentId);
-    await expect(settleDepositPayment(open.tracker)).resolves.toBe('open');
+    await expect(settlePayment(open.tracker)).resolves.toBe('open');
     expect(await payment(open.paymentId)).toEqual(before);
   });
 
   it('a tracker that is not ours is not even asked about', async () => {
-    await expect(settleDepositPayment('track_unknown')).resolves.toBe('unknown');
+    await expect(settlePayment('track_unknown')).resolves.toBe('unknown');
     expect(fetchTracker).not.toHaveBeenCalled();
   });
 
@@ -132,9 +133,9 @@ describe('settleDepositPayment', () => {
     const { id } = await givenDepositAuction(w);
     const open = await givenOpenDeposit(id, w.buyer.id);
     trackers.set(open.tracker, PAID);
-    await settleDepositPayment(open.tracker);
+    await settlePayment(open.tracker);
     const before = await payment(open.paymentId);
-    await expect(settleDepositPayment(open.tracker)).resolves.toBe('unchanged');
+    await expect(settlePayment(open.tracker)).resolves.toBe('unchanged');
     expect(await payment(open.paymentId)).toEqual(before);
   });
 
@@ -142,7 +143,7 @@ describe('settleDepositPayment', () => {
     const { id } = await givenDepositAuction(w, { endsInMs: -1_000 });
     const open = await givenOpenDeposit(id, w.buyer.id);
     trackers.set(open.tracker, PAID);
-    const results = await Promise.all([1, 2, 3].map(() => settleDepositPayment(open.tracker)));
+    const results = await Promise.all([1, 2, 3].map(() => settlePayment(open.tracker)));
     expect(results.sort()).toEqual(['returning', 'unchanged', 'unchanged']);
     expect(await notices('DEPOSIT_RETURNING')).toHaveLength(1);
   });
@@ -152,7 +153,7 @@ describe('settleDepositPayment', () => {
     const open = await givenOpenDeposit(id, w.buyer.id);
     await prisma.safepayPayment.update({ where: { id: open.paymentId }, data: { status: 'CLOSED' } });
     trackers.set(open.tracker, PAID);
-    await expect(settleDepositPayment(open.tracker)).resolves.toBe('held');
+    await expect(settlePayment(open.tracker)).resolves.toBe('held');
   });
 });
 
@@ -194,12 +195,12 @@ describe('viewerDeposit', () => {
   });
 });
 
-describe('sweepOpenDepositPayments', () => {
+describe('sweepOpenPayments', () => {
   it('settles what was paid while nobody was looking', async () => {
     const { id } = await givenDepositAuction(w);
     const open = await givenOpenDeposit(id, w.buyer.id);
     trackers.set(open.tracker, PAID);
-    await expect(sweepOpenDepositPayments()).resolves.toEqual({ checked: 1, closed: 0 });
+    await expect(sweepOpenPayments()).resolves.toEqual({ checked: 1, closed: 0 });
     expect(await deposit(open.depositId)).toMatchObject({ status: 'HELD' });
   });
 
@@ -208,7 +209,7 @@ describe('sweepOpenDepositPayments', () => {
     const stale = await givenOpenDeposit(id, w.buyer.id, 3 * HOUR);
     const renewed = await givenOpenDeposit(id, w.otherBuyer.id, 3 * HOUR);
     await prisma.safepayPayment.update({ where: { id: renewed.paymentId }, data: { linkIssuedAt: new Date(Date.now() - 10 * 60 * 1000) } });
-    await expect(sweepOpenDepositPayments()).resolves.toEqual({ checked: 2, closed: 1 });
+    await expect(sweepOpenPayments()).resolves.toEqual({ checked: 2, closed: 1 });
     expect(await payment(stale.paymentId)).toMatchObject({ status: 'CLOSED' });
     expect(await payment(renewed.paymentId)).toMatchObject({ status: 'OPEN' });
   });
@@ -220,7 +221,7 @@ describe('sweepOpenDepositPayments', () => {
       await prisma.safepayPayment.update({ where: { id: open.paymentId }, data: { linkIssuedAt: new Date() } });
       return { state: 'OPEN', amountPaisa: 500_000, currency: 'PKR', feePaisa: null, cardHint: null };
     });
-    await expect(sweepOpenDepositPayments()).resolves.toEqual({ checked: 1, closed: 0 });
+    await expect(sweepOpenPayments()).resolves.toEqual({ checked: 1, closed: 0 });
     expect(await payment(open.paymentId)).toMatchObject({ status: 'OPEN' });
   });
 
@@ -228,8 +229,8 @@ describe('sweepOpenDepositPayments', () => {
     for (let i = 0; i < 50; i++) await givenOpenDeposit((await givenDepositAuction(w)).id, w.buyer.id);
     const last = await givenOpenDeposit((await givenDepositAuction(w)).id, w.buyer.id);
     trackers.set(last.tracker, PAID);
-    await sweepOpenDepositPayments();
-    await sweepOpenDepositPayments();
+    await sweepOpenPayments();
+    await sweepOpenPayments();
     expect(await deposit(last.depositId)).toMatchObject({ status: 'HELD' });
   });
 
@@ -238,7 +239,7 @@ describe('sweepOpenDepositPayments', () => {
     const old = await givenOpenDeposit(id, w.buyer.id, 3 * HOUR);
     const fresh = await givenOpenDeposit(id, w.otherBuyer.id);
     fetchTracker.mockRejectedValueOnce(new SafepayTrackerMissingError('gone')).mockRejectedValueOnce(new SafepayTrackerMissingError('gone'));
-    await expect(sweepOpenDepositPayments()).resolves.toEqual({ checked: 1, closed: 1 });
+    await expect(sweepOpenPayments()).resolves.toEqual({ checked: 1, closed: 1 });
     expect(await payment(old.paymentId)).toMatchObject({ status: 'CLOSED' });
     expect(await payment(fresh.paymentId)).toMatchObject({ status: 'OPEN' });
   });
@@ -246,11 +247,11 @@ describe('sweepOpenDepositPayments', () => {
   it('asks again, for a day and once an hour, about a payment it gave up on', async () => {
     const { id } = await givenDepositAuction(w);
     const open = await givenOpenDeposit(id, w.buyer.id, 3 * HOUR);
-    await expect(sweepOpenDepositPayments()).resolves.toEqual({ checked: 1, closed: 1 });
+    await expect(sweepOpenPayments()).resolves.toEqual({ checked: 1, closed: 1 });
     trackers.set(open.tracker, PAID);
-    await expect(sweepOpenDepositPayments()).resolves.toEqual({ checked: 0, closed: 0 });
-    await expect(sweepOpenDepositPayments(new Date(Date.now() + 25 * HOUR))).resolves.toEqual({ checked: 0, closed: 0 });
-    await expect(sweepOpenDepositPayments(new Date(Date.now() + 1.1 * HOUR))).resolves.toEqual({ checked: 1, closed: 0 });
+    await expect(sweepOpenPayments()).resolves.toEqual({ checked: 0, closed: 0 });
+    await expect(sweepOpenPayments(new Date(Date.now() + 25 * HOUR))).resolves.toEqual({ checked: 0, closed: 0 });
+    await expect(sweepOpenPayments(new Date(Date.now() + 1.1 * HOUR))).resolves.toEqual({ checked: 1, closed: 0 });
     expect(await deposit(open.depositId)).toMatchObject({ status: 'HELD' });
   });
 
@@ -260,7 +261,7 @@ describe('sweepOpenDepositPayments', () => {
     const second = await givenOpenDeposit(id, w.otherBuyer.id);
     trackers.set(second.tracker, PAID);
     fetchTracker.mockRejectedValueOnce(new SafepayUnavailableError('down'));
-    await expect(sweepOpenDepositPayments()).resolves.toEqual({ checked: 1, closed: 0 });
+    await expect(sweepOpenPayments()).resolves.toEqual({ checked: 1, closed: 0 });
     expect(await payment(first.paymentId)).toMatchObject({ status: 'OPEN' });
     expect(await deposit(second.depositId)).toMatchObject({ status: 'HELD' });
   });
@@ -271,7 +272,7 @@ describe('sweepOpenDepositPayments', () => {
     trackers.set(open.tracker, PAID);
     const cancelled = await cancelAuction(id, { userId: w.seller.id, isAdmin: false, reason: 'Item broke' });
     expect(cancelled.kind).toBe('ok');
-    await sweepOpenDepositPayments();
+    await sweepOpenPayments();
     expect(await deposit(open.depositId)).toMatchObject({ status: 'RETURNING' });
     expect(await payment(open.paymentId)).toMatchObject({ status: 'PAID', refundStatus: 'PENDING' });
   });

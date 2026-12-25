@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { z } from 'zod';
-import type { DepositStatus, Prisma, TransactionStatus } from '@prisma/client';
+import type { Prisma, TransactionStatus } from '@prisma/client';
 import { prisma } from '../../db/prisma.js';
 import { asyncHandler } from '../../utils/async-handler.js';
 import { fail, ok } from '../../utils/response.js';
@@ -8,6 +8,7 @@ import { requireAuth } from '../../middleware/auth.js';
 import { requireApprovedKyc } from '../../middleware/kyc-gate.js';
 import { validateBody } from '../../middleware/validate.js';
 import {
+  checkoutSaleSchema,
   payTransactionSchema,
   raiseDisputeSchema,
   refundSaleSchema,
@@ -17,7 +18,9 @@ import {
 import { dispatchEmail, sendPaymentCompletedEmail } from '../../services/email.service.js';
 import { charge, type ChargeInput } from '../../services/payment-gateway.service.js';
 import { paymentInfo, paymentReferenceFor, refundSummary, type Viewer } from '../../services/refund-summary.js';
-import { refundStatesOf } from '../../services/sale-payment.service.js';
+import {
+  confirmSalePayment, lockPayableSale, PAYABLE_STATUSES, refundStatesOf, sellersDelivery, startSaleCheckout, type RemovedDeposit, type StartSaleResult,
+} from '../../services/sale-payment.service.js';
 import { getPlatformSettings, shipByAtFrom } from '../../services/settings.service.js';
 import { decodeCursor, parseLimit, slicePage } from '../../utils/pagination.js';
 import {
@@ -34,21 +37,11 @@ import {
 } from '../../services/fulfillment.service.js';
 import { offerToNextBidder, relistFromVoidedTransaction } from '../../services/auction-control.service.js';
 import { safepayConfig } from '../../config/safepay.js';
-import { settleDepositPayment } from '../../services/deposit.service.js';
 import { wayBack } from '../../services/deposit-texts.js';
 import { readWebhook } from '../../services/safepay.service.js';
+import { settlePayment } from '../../services/safepay-settle.service.js';
 
 const router = Router();
-
-// A sale is "paid for" from pay's point of view in every one of these states — the charge
-// succeeded at COMPLETED and nothing after that ever un-succeeds it except a dispute resolving
-// to REFUNDED, which is its own terminal state, not a reason to accept a second payment.
-const PAID_STATUSES: TransactionStatus[] = ['COMPLETED', 'SHIPPED', 'DELIVERED', 'DISPUTED', 'REFUNDED'];
-// The only states a charge may be taken in: waiting for payment, or waiting for a retry after a
-// decline. VOIDED is deliberately not here -- the sale was given up on (by the sweep or an admin),
-// and from then on it may have been offered to someone else or relisted, so a late payment would
-// leave the same item sold twice.
-const PAYABLE_STATUSES: TransactionStatus[] = ['PENDING', 'FAILED'];
 
 // Safepay's own calls: no session, only a signature over the exact bytes, which app.ts keeps as a Buffer
 // for this path. The event says which payment to look at and nothing more.
@@ -66,7 +59,7 @@ router.post('/webhooks/safepay', (req, res) => {
   // sweep asks again: within minutes, or within the hour for a payment we had given up on.
   ok(res, { received: true });
   if (event.tracker) {
-    settleDepositPayment(event.tracker).catch((err: unknown) => {
+    settlePayment(event.tracker).catch((err: unknown) => {
       console.error(`[safepay-webhook] settling failed (${err instanceof Error ? err.name : 'unknown'})`);
     });
   }
@@ -106,6 +99,8 @@ router.get(
       amountDue: tx.finalAmount - tx.depositApplied,
       paymentDueAt: paymentDueAtOf(tx),
       status: tx.status,
+      deliveryAddress: tx.deliveryAddress ?? undefined,
+      deliveryPhone: tx.deliveryPhone ?? undefined,
       // Why the last attempt failed, if one did. Published rather than left in the database:
       // a buyer whose card was declined needs to know it was declined and can be retried,
       // which is the whole point of not writing FAILED into `status` any more.
@@ -231,8 +226,7 @@ router.get(
         buyerName: t.winner.name,
         finalAmount: t.finalAmount,
         status: t.status,
-        deliveryAddress: t.deliveryAddress ?? undefined,
-        deliveryPhone: t.deliveryPhone ?? undefined,
+        ...sellersDelivery(t),
         shippedAt: t.shippedAt?.toISOString(),
         reviewDeadlineAt: t.shippedAt
           ? new Date(t.shippedAt.getTime() + reviewTimeoutHours * 60 * 60 * 1000).toISOString()
@@ -251,13 +245,51 @@ const paymentDueAtOf = (sale: { status: TransactionStatus; paymentDueAt: Date | 
   PAYABLE_STATUSES.includes(sale.status) ? sale.paymentDueAt?.toISOString() : undefined;
 
 /** What a removed item cost its winner: nothing, unless a deposit was kept before the removal. */
-function removedItemEnding(deposit: { status: DepositStatus; payments: Array<{ cardHint: string | null }> } | null): string {
+function removedItemEnding(deposit: RemovedDeposit): string {
   if (!deposit || deposit.status === 'PENDING') return ' Nothing has been charged.';
   const back = wayBack(deposit.payments[0]?.cardHint ?? null);
   if (deposit.status === 'RETURNING') return ` Your deposit is on its way back ${back}.`;
   if (deposit.status === 'RETURNED') return ` Your deposit has gone back ${back}.`;
   return '';
 }
+
+const CHECKOUT_ERROR_STATUS: Record<Exclude<StartSaleResult['kind'], 'ok' | 'removed'>, [string, number]> = {
+  'not-found': ['Transaction not found.', 404],
+  forbidden: ['Forbidden.', 403],
+  'already-paid': ['This purchase has already been paid for.', 409],
+  'not-payable': ['This purchase can no longer be paid.', 409],
+  'too-late': ['The time to pay for this item has passed.', 409],
+  'needs-admin': ['We are checking your earlier payment. Please do not pay again.', 409],
+  'not-configured': ['Payments are switched off right now.', 503],
+  refused: ['Safepay could not accept this payment. BidVault has been told.', 502],
+  'gateway-error': ['Safepay could not start the payment. Try again.', 502],
+};
+const removedMessage = (deposit: RemovedDeposit) => `BidVault removed this item, so it can no longer be paid for.${removedItemEnding(deposit)}`;
+
+router.post(
+  '/:transactionId/checkout',
+  requireAuth(['BUYER']),
+  validateBody(checkoutSaleSchema),
+  asyncHandler<z.infer<typeof checkoutSaleSchema>>(async (req, res) => {
+    const result = await startSaleCheckout(req.params.transactionId, req.auth!.userId, req.body);
+    if (result.kind === 'ok') { ok(res, { checkoutUrl: result.checkoutUrl }); return; }
+    if (result.kind === 'removed') { fail(res, removedMessage(result.deposit), 409); return; }
+    fail(res, ...CHECKOUT_ERROR_STATUS[result.kind]);
+  }),
+);
+
+// My Wins asks this when Safepay sends the buyer back. It takes nothing from the address they came back
+// on: the server looks up their own payment and asks Safepay about it.
+router.post(
+  '/:transactionId/confirm',
+  requireAuth(['BUYER']),
+  asyncHandler(async (req, res) => {
+    const { transactionId } = req.params;
+    const payment = await confirmSalePayment(transactionId, req.auth!.userId);
+    if (!payment) { fail(res, 'Transaction not found.', 404); return; }
+    ok(res, { transactionId, payment });
+  }),
+);
 
 // The dummy gateway resolves synchronously in the same request — no client secret, no
 // webhook, no separate confirm step. Those existed only because a real processor's own UI had
@@ -283,48 +315,9 @@ router.post(
     // otherwise two concurrent callers both seeing PENDING and both charging. Same FOR UPDATE
     // pattern the bid path has used since NEW-09.
     const outcome = await prisma.$transaction(async (dbTx) => {
-      const [row] = await dbTx.$queryRaw<Array<{
-        id: string;
-        winnerId: string;
-        auctionId: string;
-        finalAmount: number;
-        status: TransactionStatus;
-      }>>`
-        SELECT id, "winnerId", "auctionId", "finalAmount", status
-        FROM "AuctionTransaction"
-        WHERE id = ${transactionId}
-        FOR UPDATE
-      `;
-
-      if (!row) return { kind: 'not-found' as const };
-      if (row.winnerId !== winnerId) return { kind: 'forbidden' as const };
-
-      // FAILED is retryable. A declined card is an ordinary event, and refusing it here was
-      // what made one decline permanent — see BV-006 and the lastPaymentError column.
-      // Everything from COMPLETED onward (BV-047) means the charge already succeeded once.
-      if (PAID_STATUSES.includes(row.status)) {
-        return { kind: 'already-paid' as const };
-      }
-      // An item an admin removed (counterfeit, stolen, prohibited) is not sold, whatever state its
-      // sale is in. Read under a share lock, taken after the sale's row lock as every other path
-      // does (takedown, offer, relist: sale first, then listing): a takedown committing while this
-      // waits is seen here, and the charge is refused.
-      const [listing] = await dbTx.$queryRaw<Array<{ status: string }>>`
-        SELECT l.status FROM "Listing" l JOIN "Auction" a ON a."listingId" = l.id
-        WHERE a.id = ${row.auctionId}
-        FOR SHARE OF l
-      `;
-      if (listing?.status === 'REMOVED') {
-        const deposit = await dbTx.auctionDeposit.findUnique({
-          where: { auctionId_bidderId: { auctionId: row.auctionId, bidderId: winnerId } },
-          select: { status: true, payments: { where: { status: 'PAID' }, orderBy: { paidAt: 'asc' }, take: 1, select: { cardHint: true } } },
-        });
-        return { kind: 'removed' as const, deposit };
-      }
-      // After the removal, which says more: a takedown voids the sale it finds waiting.
-      if (!PAYABLE_STATUSES.includes(row.status)) {
-        return { kind: 'not-payable' as const };
-      }
+      const payable = await lockPayableSale(dbTx, transactionId, winnerId);
+      if (payable.kind !== 'ok') return payable;
+      const row = payable.sale;
 
       const result = charge(chargeInput);
 
@@ -373,7 +366,7 @@ router.post(
     if (outcome.kind === 'already-paid') { fail(res, 'This purchase has already been paid for.', 409); return; }
     if (outcome.kind === 'not-payable') { fail(res, 'This purchase can no longer be paid.', 409); return; }
     if (outcome.kind === 'removed') {
-      fail(res, `BidVault removed this item, so it can no longer be paid for.${removedItemEnding(outcome.deposit)}`, 409);
+      fail(res, removedMessage(outcome.deposit), 409);
       return;
     }
 
@@ -619,8 +612,7 @@ router.get(
       paymentDueAt: paymentDueAtOf(tx),
       status: tx.status,
       paymentReference: paymentReferenceFor(tx, viewer),
-      deliveryAddress: tx.deliveryAddress ?? undefined,
-      deliveryPhone: tx.deliveryPhone ?? undefined,
+      ...(viewer === 'seller' ? sellersDelivery(tx) : { deliveryAddress: tx.deliveryAddress ?? undefined, deliveryPhone: tx.deliveryPhone ?? undefined }),
       createdAt: tx.createdAt.toISOString(),
       shipByAt: shipByAtOf(tx, shipByHours)?.toISOString(),
       shippedAt: tx.shippedAt?.toISOString(),

@@ -3,9 +3,10 @@ import type { Server } from 'socket.io';
 import { prisma } from '../db/prisma.js';
 import { depositSnapshot } from '../config/deposit.js';
 import { forfeitAppliedDeposit, returnAppliedDeposit, returnForfeitedDeposits, settleDepositsAtEnd } from './deposit-outcome.service.js';
+import { askBeforeVoiding, overdueOutcome } from './sale-payment.service.js';
 import { depositOnItsWay, forfeitTakenBack, type ReturningDeposit } from './deposit-texts.js';
 import { sentence } from './refund-summary.js';
-import { getPlatformSettings, paymentDueAtFrom } from './settings.service.js';
+import { getPlatformSettings, paymentDueAtFrom, salePaymentDueAt } from './settings.service.js';
 import { generateListingCode } from '../utils/listing-code.js';
 import { scheduleAuctionLifecycle, cancelScheduledJob } from '../queues/auction-lifecycle.queue.js';
 import {
@@ -395,21 +396,6 @@ export async function lowerReserve(
 // Payment deadline sweep (A3)
 // ---------------------------------------------------------------------------
 
-/**
- * Whether a waiting sale has run out of time. A sale carries its own due date (`paymentDueAt`: set
- * when it is created and again by every second-chance offer). One created before that column
- * existed has none, and is measured the way every sale used to be: from `createdAt`, with today's
- * paymentDeadlineHours.
- */
-function isPaymentOverdue(
-  row: { paymentDueAt: Date | null; createdAt: Date },
-  now: Date,
-  paymentDeadlineHours: number,
-): boolean {
-  if (row.paymentDueAt) return row.paymentDueAt < now;
-  return row.createdAt.getTime() < now.getTime() - paymentDeadlineHours * 60 * 60 * 1000;
-}
-
 export async function findOverduePayments(): Promise<string[]> {
   const { paymentDeadlineHours } = await getPlatformSettings();
   const now = new Date();
@@ -425,19 +411,36 @@ export async function findOverduePayments(): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-export type VoidOverduePaymentResult = { kind: 'ok' } | { kind: 'not-found' } | { kind: 'wrong-state' };
+/** `paid`: Safepay says it was paid after all, so it is completed. `waiting`: too early to say, asked again by the next sweep. */
+export type VoidOverduePaymentResult = { kind: 'ok' } | { kind: 'not-found' } | { kind: 'wrong-state' } | { kind: 'paid' } | { kind: 'waiting' };
 
 export async function voidOverduePayment(transactionId: string): Promise<VoidOverduePaymentResult> {
   const { paymentDeadlineHours } = await getPlatformSettings();
+  const isOverdue = (sale: { paymentDueAt: Date | null; createdAt: Date }) => salePaymentDueAt(sale, paymentDeadlineHours) < new Date();
+
+  // Safepay is asked before the lock is taken, never under it.
+  const waiting = await prisma.auctionTransaction.findUnique({
+    where: { id: transactionId }, select: { id: true, winnerId: true, status: true, paymentDueAt: true, createdAt: true },
+  });
+  if (!waiting) return { kind: 'not-found' };
+  if (waiting.status !== 'PENDING' || !isOverdue(waiting)) return { kind: 'wrong-state' };
+  const answer = await askBeforeVoiding(waiting);
+  if (answer === 'paid') return { kind: 'paid' };
+  if (answer === 'unanswered') return { kind: 'waiting' };
+
   const outcome = await prisma.$transaction(async (tx) => {
-    const [row] = await tx.$queryRaw<Array<{ id: string; status: string; paymentDueAt: Date | null; createdAt: Date }>>`
-      SELECT id, status, "paymentDueAt", "createdAt" FROM "AuctionTransaction" WHERE id = ${transactionId} FOR UPDATE
+    const [row] = await tx.$queryRaw<
+      Array<{ id: string; winnerId: string; status: string; paymentDueAt: Date | null; createdAt: Date; safepayRefusedAt: Date | null }>
+    >`
+      SELECT id, "winnerId", status, "paymentDueAt", "createdAt", "safepayRefusedAt" FROM "AuctionTransaction" WHERE id = ${transactionId} FOR UPDATE
     `;
     if (!row) return { kind: 'not-found' as const };
     if (row.status !== 'PENDING') return { kind: 'wrong-state' as const };
     // The sweep read its list a moment ago. Since then the seller may have offered the item to
     // someone else, which gave this same row a fresh deadline: decided again here, under the lock.
-    if (!isPaymentOverdue(row, new Date(), paymentDeadlineHours)) return { kind: 'wrong-state' as const };
+    if (!isOverdue(row)) return { kind: 'wrong-state' as const };
+    const fate = await overdueOutcome(tx, row, salePaymentDueAt(row, paymentDeadlineHours), new Date());
+    if (fate === 'wait') return { kind: 'waiting' as const };
 
     await tx.auctionTransaction.update({ where: { id: row.id }, data: { status: 'VOIDED', lastPaymentError: null } });
 
@@ -467,11 +470,12 @@ export async function voidOverduePayment(transactionId: string): Promise<VoidOve
         seller: { select: { email: true, name: true } },
       },
     });
-    // Not paying costs the winner their deposit, unless we had suspended them: they could not sign in to pay.
+    // Not paying costs the winner their deposit, unless they could not: we had suspended them, or Safepay
+    // never let them.
     const sale = { ...full, title: full.auction.title };
-    const suspended = full.winner.status === 'SUSPENDED';
-    const returned = suspended ? await returnAppliedDeposit(tx, sale, new Date()) : null;
-    const forfeited = suspended ? null : await forfeitAppliedDeposit(tx, sale);
+    const couldNotPay = full.winner.status === 'SUSPENDED' || fate === 'return';
+    const returned = couldNotPay ? await returnAppliedDeposit(tx, sale, new Date()) : null;
+    const forfeited = couldNotPay ? null : await forfeitAppliedDeposit(tx, sale);
 
     return { kind: 'ok' as const, ...full, returned, forfeited };
   });
@@ -625,6 +629,7 @@ export async function offerToNextBidder(
         notShippedReportedAt: null,
         notShippedNote: null,
         lastPaymentError: null,
+        safepayRefusedAt: null,
         deliveryAddress: null,
         deliveryPhone: null,
         shippedAt: null,

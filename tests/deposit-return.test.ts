@@ -17,7 +17,8 @@ const { createApp } = await import('../src/app.js');
 const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { closeAuction } = await import('../src/workers/close-auction.js');
-const { startDepositCheckout, settleDepositPayment } = await import('../src/services/deposit.service.js');
+const { startDepositCheckout } = await import('../src/services/deposit.service.js');
+const { settlePayment } = await import('../src/services/safepay-settle.service.js');
 const { markReturnDone, processDueReturns, retryReturn, RETURN_RETRY_DELAYS_MS } = await import('../src/services/safepay-return.service.js');
 const { SafepayRefusedError, SafepayUnavailableError } = await import('../src/services/safepay.service.js');
 const { seedWorld } = await import('./helpers/world.js');
@@ -268,7 +269,7 @@ describe('a payment Safepay reported with the wrong amount', () => {
   beforeEach(async () => {
     wrong = await givenOpenDeposit(auctionId, w.otherBuyer.id);
     trackers.set(wrong.tracker, { ...PAID, amountPaisa: 400_000 });
-    expect(await settleDepositPayment(wrong.tracker)).toBe('mismatch');
+    expect(await settlePayment(wrong.tracker)).toBe('mismatch');
   });
 
   it('goes back as the sum that was really paid, and the bidder can then pay the deposit', async () => {

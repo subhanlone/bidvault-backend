@@ -11,6 +11,7 @@ import type { SellerItemDtoType, SellerItemsSummaryDtoType } from '../../openapi
 import { buildWatcherCountMap } from '../auctions/auction-dto.js';
 import { findNextBidAmounts } from '../../services/auction-control.service.js';
 import { disputeResponseDueAt, shipByFields } from '../../services/fulfillment.service.js';
+import { sellersDelivery } from '../../services/sale-payment.service.js';
 import { getPlatformSettings } from '../../services/settings.service.js';
 import { sellerLimits } from '../../services/seller-limit.service.js';
 import { refundSummary } from '../../services/refund-summary.js';
@@ -208,8 +209,7 @@ async function toDtos(rows: ItemRow[]): Promise<SellerItemDtoType[]> {
         status: sale.status,
         finalAmount: sale.finalAmount,
         buyerName: sale.winner.name,
-        deliveryAddress: sale.deliveryAddress ?? undefined,
-        deliveryPhone: sale.deliveryPhone ?? undefined,
+        ...sellersDelivery(sale),
         paidAt: sale.paidAt?.toISOString(),
         shippedAt: sale.shippedAt?.toISOString(),
         reviewDeadlineAt: sale.shippedAt
