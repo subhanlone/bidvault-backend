@@ -1,11 +1,12 @@
-import { Prisma, type DepositStatus } from '@prisma/client';
+import { Prisma, type DepositStatus, type SafepayPayment } from '@prisma/client';
 import { clientOrigins } from '../config/env.js';
 import { safepayConfig } from '../config/safepay.js';
 import { prisma } from '../db/prisma.js';
-import { notAnonymized } from './account.service.js';
 import { depositOnItsWay, pkr, wayBack } from './deposit-texts.js';
+import { notifyAdmins, queueReturns } from './safepay-payment.service.js';
 import {
   createCheckoutUrl, createTracker, fetchTracker, SafepayRefusedError, SafepayTrackerMissingError, SafepayUnavailableError, toPaisa,
+  toRupees,
   type TrackerView,
 } from './safepay.service.js';
 
@@ -144,9 +145,10 @@ export type SettleResult = 'held' | 'returning' | 'closed' | 'open' | 'mismatch'
 export async function settleDepositPayment(tracker: string): Promise<SettleResult> {
   const known = await prisma.safepayPayment.findUnique({
     where: { tracker },
-    select: { id: true, status: true, createdAt: true, depositId: true, deposit: { select: { auctionId: true } } },
+    select: { id: true, status: true, createdAt: true, deposit: { select: { id: true, auctionId: true } } },
   });
-  if (!known) return 'unknown';
+  if (!known?.deposit) return 'unknown';
+  const { id: depositId, auctionId } = known.deposit;
   if (known.status === 'PAID') return 'unchanged';
 
   let view: TrackerView;
@@ -165,11 +167,12 @@ export async function settleDepositPayment(tracker: string): Promise<SettleResul
   return prisma.$transaction(async (tx) => {
     // Auction, then deposit, then payment: bidding and closing also start at the auction.
     const [auction] = await tx.$queryRaw<Array<{ status: string; endTime: Date; title: string }>>`
-      SELECT status, "endTime", title FROM "Auction" WHERE id = ${known.deposit.auctionId} FOR UPDATE
+      SELECT status, "endTime", title FROM "Auction" WHERE id = ${auctionId} FOR UPDATE
     `;
-    await tx.$queryRaw`SELECT id FROM "AuctionDeposit" WHERE id = ${known.depositId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "AuctionDeposit" WHERE id = ${depositId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "SafepayPayment" WHERE id = ${known.id} FOR UPDATE`;
-    const payment = await tx.safepayPayment.findUniqueOrThrow({ where: { id: known.id }, include: { deposit: true } });
+    const payment = await tx.safepayPayment.findUniqueOrThrow({ where: { id: known.id } });
+    const deposit = await tx.auctionDeposit.findUniqueOrThrow({ where: { id: depositId } });
     if (payment.status === 'PAID') return 'unchanged';
     // Already handed to an admin.
     if (payment.refundStatus !== null) return 'mismatch';
@@ -178,8 +181,8 @@ export async function settleDepositPayment(tracker: string): Promise<SettleResul
       await tx.safepayPayment.update({ where: { id: payment.id }, data: { status: 'CLOSED' } });
       return 'closed';
     }
-    if (view.amountPaisa !== payment.amountPaisa || view.currency !== 'PKR') {
-      await reportMismatch(tx, payment, view);
+    if (view.amountPaisa !== Number(payment.amountPaisa) || view.currency !== 'PKR') {
+      await reportMismatch(tx, payment, deposit.bidderId, view);
       return 'mismatch';
     }
 
@@ -188,7 +191,6 @@ export async function settleDepositPayment(tracker: string): Promise<SettleResul
       where: { id: payment.id },
       data: { status: 'PAID', paidAt: now, feePaisa: view.feePaisa, cardHint: view.cardHint },
     });
-    const { deposit } = payment;
     const live = auction.status === 'ACTIVE' && auction.endTime > now;
     if (live && deposit.status === 'PENDING') {
       await tx.auctionDeposit.update({ where: { id: deposit.id }, data: { status: 'HELD' } });
@@ -212,14 +214,11 @@ export async function settleDepositPayment(tracker: string): Promise<SettleResul
   });
 }
 
-/** Puts paid payments in line to be sent back. */
-export async function queueReturns(tx: Prisma.TransactionClient, paymentIds: string[], now: Date): Promise<void> {
-  await tx.safepayPayment.updateMany({ where: { id: { in: paymentIds } }, data: { refundStatus: 'PENDING', refundNextTryAt: now } });
-}
-
 /** Safepay took a sum we never asked for. Nothing is credited, and a person decides what to do. */
-async function reportMismatch(tx: Prisma.TransactionClient, payment: { id: string; tracker: string; amountPaisa: number; deposit: { bidderId: string } }, view: TrackerView): Promise<void> {
-  const what = `Safepay payment ${payment.tracker} is for ${view.currency} ${view.amountPaisa / 100}, not PKR ${payment.amountPaisa / 100}.`;
+async function reportMismatch(
+  tx: Prisma.TransactionClient, payment: Pick<SafepayPayment, 'id' | 'tracker' | 'amountPaisa'>, bidderId: string, view: TrackerView,
+): Promise<void> {
+  const what = `Safepay payment ${payment.tracker} is for ${view.currency} ${toRupees(view.amountPaisa)}, not PKR ${toRupees(payment.amountPaisa)}.`;
   console.error(`[deposit] ${what} Nothing was credited.`);
   await tx.safepayPayment.update({
     where: { id: payment.id },
@@ -227,18 +226,13 @@ async function reportMismatch(tx: Prisma.TransactionClient, payment: { id: strin
   });
   await tx.notification.create({
     data: {
-      userId: payment.deposit.bidderId,
+      userId: bidderId,
       type: 'DEPOSIT_NEEDS_ADMIN',
       title: 'We are checking your deposit payment',
       message: 'Safepay reported a different amount from the deposit we asked for. BidVault is checking it. Please do not pay again.',
     },
   });
-  await notifyAdmins(tx, 'A deposit payment needs you', `${what} Nothing was credited; check it in the Safepay dashboard.`);
-}
-
-export async function notifyAdmins(tx: Prisma.TransactionClient, title: string, message: string): Promise<void> {
-  const admins = await tx.user.findMany({ where: { role: 'ADMIN', status: 'ACTIVE', ...notAnonymized }, select: { id: true } });
-  await tx.notification.createMany({ data: admins.map((a) => ({ userId: a.id, type: 'DEPOSIT_NEEDS_ADMIN' as const, title, message })) });
+  await notifyAdmins(tx, 'DEPOSIT', 'A deposit payment needs you', `${what} Nothing was credited; check it in the Safepay dashboard.`);
 }
 
 /** What the auction page asks after Safepay sends the bidder back: settle now, then what is stored. */
@@ -264,6 +258,7 @@ export async function confirmDeposit(auctionId: string, bidderId: string): Promi
 export async function sweepOpenDepositPayments(now = new Date()): Promise<{ checked: number; closed: number }> {
   const due = await prisma.safepayPayment.findMany({
     where: {
+      depositId: { not: null },
       OR: [
         { status: 'OPEN' },
         {

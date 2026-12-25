@@ -6,7 +6,7 @@ import {
   forfeitTakenBack, type ForfeitedDeposit, type ReturningDeposit, type WinnersDeposit,
 } from './deposit-texts.js';
 import { getPlatformSettings } from './settings.service.js';
-import { decidedByText, refundDateText, refundSummary, type PresentableSale, type RefundSummaryView } from './refund-summary.js';
+import { decidedByText, refundDateText, refundSummary, type PresentableSale, type RefundStates, type RefundSummaryView } from './refund-summary.js';
 
 const client = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
 const FROM = env.RESEND_FROM_EMAIL ?? 'BidVault <onboarding@resend.dev>';
@@ -917,7 +917,7 @@ function refundRows(auctionTitle: string, v: RefundSummaryView, buyersDeposit: R
   // total, and never which way anything went.
   const rows: Array<[string, string | undefined]> = [
     ['Item', auctionTitle],
-    ['Refunded', pkr(v.amount - (buyersDeposit?.amount ?? 0))],
+    [v.state ? 'Refund' : 'Refunded', pkr(v.amount - (buyersDeposit?.amount ?? 0))],
     ['Back to', v.paidTo],
     buyersDeposit
       ? ['Deposit', `${pkr(buyersDeposit.amount)}, ${depositRefundWay(buyersDeposit.cardHint)}`]
@@ -944,17 +944,22 @@ export async function sendSaleRefundedEmail(
     /** The refunded sale. Each side's wording is made here from it (refund-summary.ts), so the
      * buyer's view, with where the money went, can never be handed to the seller. */
     sale: PresentableSale;
+    /** How far the buyer's money is; `state` is set when it goes back through Safepay. */
+    states: RefundStates;
     /** The buyer's deposit, if it is going back too. */
     deposit: ReturningDeposit | null;
   },
 ): Promise<void> {
   if (!(await alertsEnabled())) return;
-  const buyerRefund = refundSummary(details.sale, 'buyer');
+  const buyerRefund = refundSummary(details.sale, 'buyer', details.states);
+  const heading = buyerRefund?.state ? 'Your refund is on its way' : 'Your purchase has been refunded';
   const sellerRefund = refundSummary(details.sale, 'seller');
 
-  await send(buyer.email, `Refunded — "${details.auctionTitle}"`, base('Refunded', `
-    ${h1('Your purchase has been refunded')}
-    ${p(`Hi ${buyer.name}, your purchase of "${details.auctionTitle}" has been refunded. Here is where the money went and why.`)}
+  await send(buyer.email, `${buyerRefund?.state ? heading : 'Refunded'} — "${details.auctionTitle}"`, base(buyerRefund?.state ? 'Refund on its way' : 'Refunded', `
+    ${h1(heading)}
+    ${p(buyerRefund?.state
+      ? `Hi ${buyer.name}, your purchase of "${details.auctionTitle}" was cancelled and your money is on its way back. Here is where it is going and why.`
+      : `Hi ${buyer.name}, your purchase of "${details.auctionTitle}" has been refunded. Here is where the money went and why.`)}
     ${divider()}
     ${buyerRefund ? refundRows(details.auctionTitle, buyerRefund, details.deposit) : ''}
   `));
@@ -978,13 +983,15 @@ export async function sendDisputeResolvedEmail(
     note: string;
     /** Present when REFUNDED: the refunded sale, worded per side here (refund-summary.ts). */
     sale?: PresentableSale;
+    /** How far the buyer's money is; `state` is set when it goes back through Safepay. */
+    states?: RefundStates;
     /** The buyer's deposit, if it is going back too. */
     deposit?: ReturningDeposit | null;
   },
 ): Promise<void> {
   if (!(await alertsEnabled())) return;
   const refunded = details.resolution === 'REFUNDED';
-  const buyerRefund = refunded && details.sale ? refundSummary(details.sale, 'buyer') : undefined;
+  const buyerRefund = refunded && details.sale ? refundSummary(details.sale, 'buyer', details.states) : undefined;
   const sellerRefund = refunded && details.sale ? refundSummary(details.sale, 'seller') : undefined;
   // The refund table already has the admin's note as its "Note" row; say it once.
   const notePara = (view: RefundSummaryView | undefined) => (view?.note ? '' : p(`Note from the admin: ${details.note}`));
@@ -992,7 +999,7 @@ export async function sendDisputeResolvedEmail(
     ${h1('Dispute resolved')}
     ${p(`Hi ${buyer.name}, an admin has reviewed your dispute on "${details.auctionTitle}".`)}
     ${divider()}
-    ${p(refunded ? 'Your payment has been refunded.' : 'The seller\'s payout has been released — the item was found to have been delivered as described.')}
+    ${p(refunded ? (buyerRefund?.state ? 'Your payment is on its way back to you.' : 'Your payment has been refunded.') : 'The seller\'s payout has been released — the item was found to have been delivered as described.')}
     ${notePara(buyerRefund)}
     ${buyerRefund ? `${divider()}${refundRows(details.auctionTitle, buyerRefund, details.deposit)}` : ''}
   `;

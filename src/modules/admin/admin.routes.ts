@@ -32,7 +32,7 @@ import {
   REVENUE_STATUSES,
 } from '../../services/fulfillment.service.js';
 import { returnAppliedDeposit } from '../../services/deposit-outcome.service.js';
-import { listStuckReturns, markReturnDone, retryReturn, type AdminReturnResult } from '../../services/deposit-return.service.js';
+import { listStuckReturns, markReturnDone, retryReturn, type AdminReturnResult } from '../../services/safepay-return.service.js';
 import { getPlatformSettings } from '../../services/settings.service.js';
 import {
   cancelAuction,
@@ -374,10 +374,10 @@ router.post(
   }),
 );
 
-// Bidder deposits the worker could not send back: see them, try again, or record that they were
-// returned by hand. The rules live in deposit-return.service.ts.
+// Safepay payments (deposits and sales) the worker could not send back: see them, try again, or
+// record that they were returned by hand. The rules live in safepay-return.service.ts.
 const RETURN_ERROR_STATUS: Record<Exclude<AdminReturnResult['kind'], 'ok'>, [string, number]> = {
-  'not-found': ['Deposit payment not found.', 404],
+  'not-found': ['Payment not found.', 404],
   'wrong-state': ['This return does not need an admin. Refresh the list.', 409],
 };
 

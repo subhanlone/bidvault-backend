@@ -1,13 +1,13 @@
 import type { Prisma } from '@prisma/client';
 import { FORFEIT_PLATFORM_PERCENT, splitForfeit } from '../config/deposit.js';
-import { queueReturns } from './deposit.service.js';
 import { depositReturningMessage, forfeitedBuyerMessage, forfeitedSellerMessage, forfeitReturnedMessage, type ForfeitedDeposit, type ReturningDeposit } from './deposit-texts.js';
+import { queueReturns } from './safepay-payment.service.js';
 
 /**
  * What becomes of the bidders' deposits (design doc 2026-12-23, sections 6.5 and 6.6). Everything here
  * runs inside the caller's transaction, so a deposit's fate and the auction's or sale's commit together.
  * Nothing here talks to Safepay: money going back is only queued, and the worker sends it
- * (deposit-return.service.ts).
+ * (safepay-return.service.ts).
  */
 
 /** The one payment a deposit rests on. Any other paid one was a second payment, already going back. */

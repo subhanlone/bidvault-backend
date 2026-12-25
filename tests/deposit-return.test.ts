@@ -18,7 +18,7 @@ const { prisma } = await import('../src/db/prisma.js');
 const { redisConnection } = await import('../src/infra/redis.js');
 const { closeAuction } = await import('../src/workers/close-auction.js');
 const { startDepositCheckout, settleDepositPayment } = await import('../src/services/deposit.service.js');
-const { markReturnDone, processDueReturns, retryReturn, RETURN_RETRY_DELAYS_MS } = await import('../src/services/deposit-return.service.js');
+const { markReturnDone, processDueReturns, retryReturn, RETURN_RETRY_DELAYS_MS } = await import('../src/services/safepay-return.service.js');
 const { SafepayRefusedError, SafepayUnavailableError } = await import('../src/services/safepay.service.js');
 const { seedWorld } = await import('./helpers/world.js');
 const { givenDepositAuction, givenHeldDeposit, givenOpenDeposit } = await import('./helpers/deposit.js');
@@ -213,7 +213,7 @@ describe('what an admin can do', () => {
     const buyer = await prisma.user.findUniqueOrThrow({ where: { id: w.buyer.id } });
     expect(resData(res)).toEqual({
       items: [{
-        paymentId: due.paymentId, auctionId, auctionTitle: 'Deposit Probe', bidderName: buyer.name, amount: 5_000, tracker: due.tracker,
+        kind: 'DEPOSIT', paymentId: due.paymentId, auctionId, auctionTitle: 'Deposit Probe', bidderName: buyer.name, amount: 5_000, tracker: due.tracker,
         tries: 6, lastError: 'Safepay said no', createdAt: (await payment()).createdAt.toISOString(),
       }],
     });

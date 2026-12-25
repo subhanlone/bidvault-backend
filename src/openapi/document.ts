@@ -490,7 +490,14 @@ const documentInput = {
     // /admin/listings/{listingId}/takedown also returns a deposit that was kept from a winner who did
     // not pay for the item (or for the item it was relisted from), and takes the seller's share back
     // off their balance. GET /payments/earnings leaves a credit taken back out of `entries`.
-    version: '14.6.1',
+    //
+    // 14.7.0, 2026-12-25, minor (additive): a sale's own Safepay payment can go back through Safepay, as
+    // a deposit already does. No route takes such a payment yet. PaymentMethod gains SAFEPAY.
+    // RefundSummary gains optional state and depositState (RefundState), never sent to the seller.
+    // StuckDepositReturn gains required kind (DEPOSIT or SALE), and GET /admin/deposit-returns and its
+    // retry and mark-done cover both. NotificationType gains PAYMENT_RETURNING, PAYMENT_RETURNED and
+    // PAYMENT_NEEDS_ADMIN (an open set).
+    version: '14.7.0',
     description:
       'Auction platform API. Generated from the Zod schemas the server actually validates ' +
       'and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\n' +
@@ -1819,7 +1826,7 @@ const documentInput = {
       get: {
         tags: ['Admin'],
         security: [{ bearerAuth: [] }],
-        summary: 'Bidder deposits that could not be sent back and need an admin, oldest first',
+        summary: 'Safepay payments, for a deposit or a sale, that could not be sent back and need an admin, oldest first',
         responses: {
           200: okBody(z.object({ items: z.array(S.StuckDepositReturnDto) }), 'Returns that need an admin'),
           401: unauthorized,
@@ -1831,7 +1838,7 @@ const documentInput = {
       post: {
         tags: ['Admin'],
         security: [{ bearerAuth: [] }],
-        summary: 'Puts a stuck deposit return back in line; the worker tries it within a minute. Audited',
+        summary: 'Puts a stuck return back in line; the worker tries it within a minute. Audited',
         requestParams: { path: z.object({ paymentId: z.string() }) },
         responses: {
           200: okBody(z.object({ paymentId: z.string(), status: z.literal('PENDING') }), 'Back in line'),
@@ -1846,7 +1853,7 @@ const documentInput = {
       post: {
         tags: ['Admin'],
         security: [{ bearerAuth: [] }],
-        summary: 'Records that the admin returned a stuck deposit by hand, and tells the bidder. Audited',
+        summary: 'Records that the admin returned a stuck payment by hand, and tells whoever paid it. Audited',
         requestParams: { path: z.object({ paymentId: z.string() }) },
         requestBody: jsonRequest(R.markDepositReturnDoneSchema),
         responses: {

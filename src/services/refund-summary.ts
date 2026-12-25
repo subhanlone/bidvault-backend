@@ -8,6 +8,10 @@ import { depositRefundWay, type ReturningDeposit } from './deposit-texts.js';
  * learns where the buyer's money came from or went (no account hint, no bank reference, no
  * expected arrival). Admins see everything, because they answer buyers' questions.
  *
+ * A sale paid on Safepay is refunded there too, which takes time and can fail: `RefundStates` says how
+ * far that is, and the buyer is told "on its way" until the money has really been sent. The simulated
+ * methods moved no money and have no state.
+ *
  * Nothing is invented for legacy rows: a sale paid before payment methods existed was a card and
  * shows as "Card" with no hint; a refund made before the refund record existed shows only its
  * amount and payment reference.
@@ -26,12 +30,13 @@ export const METHOD_LABEL: Record<PaymentMethod, string> = {
   JAZZCASH: 'JazzCash',
   EASYPAISA: 'Easypaisa',
   BANK_TRANSFER: 'Bank transfer',
+  SAFEPAY: 'Safepay',
 };
 
 /** The buyer's words for why they were refunded (exact copy from the plan). */
 export const REFUND_REASON_TEXT: Record<RefundReason, string> = {
   NOT_SHIPPED_SELLER: 'The seller could not send the item',
-  NOT_SHIPPED_ADMIN: 'The item was not sent, so BidVault refunded you',
+  NOT_SHIPPED_ADMIN: 'The item was not sent, so BidVault decided to refund you',
   NOT_SHIPPED_AUTO: 'The item was not sent after you reported it',
   DISPUTE_UPHELD: 'Your dispute was decided in your favour',
   LISTING_TAKEN_DOWN: 'BidVault removed this listing',
@@ -54,7 +59,13 @@ export const EXPECTED_ARRIVAL: Record<PaymentMethod, string> = {
   JAZZCASH: `Immediately${SIMULATED}`,
   EASYPAISA: `Immediately${SIMULATED}`,
   BANK_TRANSFER: `Usually 1–3 working days${SIMULATED}`,
+  SAFEPAY: 'Your bank may take a few days to show it once Safepay has sent it',
 };
+
+/** Of money going back through Safepay: queued, sent by Safepay, or stuck until an admin sees to it. */
+export type RefundState = 'ON_ITS_WAY' | 'SENT' | 'DELAYED';
+/** `state` is about what the buyer paid for the sale, `depositState` about their deposit. */
+export type RefundStates = { state?: RefundState; depositState?: RefundState };
 
 export type PaymentInfoView = {
   method: PaymentMethod;
@@ -63,7 +74,7 @@ export type PaymentInfoView = {
   bankTransferReference?: string;
 };
 
-export type RefundSummaryView = {
+export type RefundSummaryView = RefundStates & {
   /** Everything that goes back, the deposit included. */
   amount: number;
   /** The part of it that is the buyer's deposit. It goes back through Safepay, not to `paidTo`. */
@@ -80,9 +91,11 @@ export type RefundSummaryView = {
 };
 
 /** Where the money came from (and goes back to): "JazzCash 0300•••567", "Visa •••4242",
- * "Bank transfer (ref FT2611110001)"; a legacy card with no hint is just "Card". */
-function paidToOf(sale: PresentableSale): string {
+ * "Bank transfer (ref FT2611110001)", "Visa •••1005, through Safepay"; a legacy card with no hint is
+ * just "Card". */
+function paidToOf(sale: PresentableSale, viewer: Viewer): string {
   const method = sale.paymentMethod ?? 'CARD';
+  if (method === 'SAFEPAY') return `${sale.paymentAccountHint ?? `The way ${viewer === 'buyer' ? 'you' : 'they'} paid`}, through Safepay`;
   if (method === 'BANK_TRANSFER') {
     return sale.bankTransferReference ? `Bank transfer (ref ${sale.bankTransferReference})` : 'Bank transfer';
   }
@@ -101,8 +114,13 @@ export function paymentInfo(sale: PresentableSale, viewer: Viewer): PaymentInfoV
   return info;
 }
 
+/** Safepay's number for a payment leads to the buyer's payment there, so the seller does not get it. */
+export function paymentReferenceFor(sale: Pick<PresentableSale, 'paymentReference' | 'paymentMethod'>, viewer: Viewer): string | undefined {
+  return viewer === 'seller' && sale.paymentMethod === 'SAFEPAY' ? undefined : (sale.paymentReference ?? undefined);
+}
+
 /** The refund explained, or undefined unless the sale is REFUNDED. */
-export function refundSummary(sale: PresentableSale, viewer: Viewer): RefundSummaryView | undefined {
+export function refundSummary(sale: PresentableSale, viewer: Viewer, states: RefundStates = {}): RefundSummaryView | undefined {
   if (sale.status !== 'REFUNDED') return undefined;
   const view: RefundSummaryView = { amount: sale.finalAmount };
   if (sale.depositApplied > 0) view.depositAmount = sale.depositApplied;
@@ -115,12 +133,19 @@ export function refundSummary(sale: PresentableSale, viewer: Viewer): RefundSumm
   if (sale.refundNote) view.note = sale.refundNote;
   if (sale.refundedAt) view.refundedAt = sale.refundedAt.toISOString();
   if (sale.refundReference) view.refundReference = sale.refundReference;
-  if (sale.paymentReference) view.paymentReference = sale.paymentReference;
+  const reference = paymentReferenceFor(sale, viewer);
+  if (reference) view.paymentReference = reference;
+
+  if (viewer !== 'seller') {
+    if (states.state) view.state = states.state;
+    // A second-chance buyer's own deposit went back when they lost, and is no part of this refund.
+    if (states.depositState && sale.depositApplied > 0) view.depositState = states.depositState;
+  }
 
   // Where the money went and when it lands: the buyer's business, and admins', never the seller's.
   // Only for a refund that has its record; a legacy refund keeps to what is actually known.
   if (viewer !== 'seller' && sale.refundReason) {
-    view.paidTo = paidToOf(sale);
+    view.paidTo = paidToOf(sale, viewer);
     view.expectedArrival = EXPECTED_ARRIVAL[sale.paymentMethod ?? 'CARD'];
   }
   return view;
@@ -154,7 +179,8 @@ const pkr = (amount: number) => `PKR ${amount.toLocaleString()}`;
 export function buyerRefundMessage(title: string, v: RefundSummaryView, deposit: ReturningDeposit | null): string {
   // "Back to: …" reads right for every method ("Back to: Card", "Back to: Bank transfer (ref …)"),
   // where "to your <method>" did not.
-  const parts = [`Refunded ${pkr(v.amount - (deposit?.amount ?? 0))} for "${title}".`];
+  const sum = pkr(v.amount - (deposit?.amount ?? 0));
+  const parts = [v.state ? `Your refund of ${sum} for "${title}" is on its way.` : `Refunded ${sum} for "${title}".`];
   if (v.paidTo) parts.push(`Back to: ${v.paidTo}.`);
   if (v.reasonText) parts.push(`Why: ${sentence(v.reasonText)}`);
   if (v.note) parts.push(`Note: ${sentence(v.note)}`);

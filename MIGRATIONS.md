@@ -49,6 +49,11 @@ draining. The migration must accept what the old code writes.
 deployed code could write was already in the enum (checked against the full git history). Do not
 rely on that. When it cannot be shown, split the change.
 
+A connection opened before a column's type changed can also fail to read that table until its process
+restarts (`cached plan must not change result type`). `20261228120000_sale_payments` does this to
+`SafepayPayment`: until the old API and worker are replaced, starting or settling a deposit and the
+return sweep can fail. The sweeps repeat, so no money is lost, but check that the worker restarted.
+
 **Contract steps still to do.** None open. When an expand step leaves one, list it here (what
 was expanded, what is left, and when it can go), and remove the entry in the PR that does it.
 
@@ -119,6 +124,14 @@ hand-written in that migration, and `prisma migrate diff` (the CI drift gate) ne
 - **`AuctionTransaction_depositApplied_check`** compares two columns, `depositApplied` and
   `finalAmount`. A second-chance offer re-targets a sale at a lower bid, so it must set
   `depositApplied` to 0 in the same UPDATE.
+
+### Sale payments (20261228120000_sale_payments)
+
+- **`SafepayPayment_owner_check`**: a payment belongs to a deposit, or to a sale together with its payer,
+  never both. The payer is stored because a second-chance offer gives the same sale row to another buyer.
+- **`SafepayPayment_one_open_per_sale_payer`**, a partial unique index: at most one OPEN payment per sale
+  and payer. Like the deposit's, its condition names `SafepayPaymentStatus`, so changing a value of that
+  enum means dropping and recreating both.
 
 ## Accepted limits
 

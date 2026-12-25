@@ -22,7 +22,7 @@ import { runAiValuation } from '../services/ai/run-ai-valuation.js';
 import { purgeExpiredKyc, sweepOrphanKycUploads } from '../services/kyc-retention.service.js';
 import { safepayConfig } from '../config/safepay.js';
 import { sweepOpenDepositPayments } from '../services/deposit.service.js';
-import { processDueReturns } from '../services/deposit-return.service.js';
+import { processDueReturns } from '../services/safepay-return.service.js';
 import { KYC_SWEEP_FIRST_RUN_MS, KYC_SWEEP_INTERVAL_MS } from '../config/kyc.js';
 
 // BV-025: close-auction.ts sends email through email.service.ts, which reads

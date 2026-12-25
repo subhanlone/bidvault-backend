@@ -1,7 +1,7 @@
 /**
  * What people are told about a bidder's deposit, in one place because the app's notices and the e-mails
  * say the same things. A card is only mentioned when the deposit was paid by one (`cardHint`), and
- * "returned" is only said once the money really is (deposit-return.service.ts).
+ * "returned" is only said once the money really is (safepay-return.service.ts).
  */
 
 export const pkr = (n: number) => `PKR ${n.toLocaleString('en-US')}`;

@@ -16,7 +16,8 @@ import {
 } from '../../openapi/requests.js';
 import { dispatchEmail, sendPaymentCompletedEmail } from '../../services/email.service.js';
 import { charge, type ChargeInput } from '../../services/payment-gateway.service.js';
-import { paymentInfo, refundSummary, type Viewer } from '../../services/refund-summary.js';
+import { paymentInfo, paymentReferenceFor, refundSummary, type Viewer } from '../../services/refund-summary.js';
+import { refundStatesOf } from '../../services/sale-payment.service.js';
 import { getPlatformSettings, shipByAtFrom } from '../../services/settings.service.js';
 import { decodeCursor, parseLimit, slicePage } from '../../utils/pagination.js';
 import {
@@ -89,6 +90,7 @@ router.get(
     });
 
     const { reviewTimeoutHours, shipByHours } = await getPlatformSettings();
+    const refundStates = await refundStatesOf(prisma, transactions);
 
     ok(res, transactions.map((tx) => ({
       transactionId: tx.id,
@@ -125,7 +127,7 @@ router.get(
       reviewStars: tx.review?.stars,
       reviewComment: tx.review?.comment ?? undefined,
       payment: paymentInfo(tx, 'buyer'),
-      refund: refundSummary(tx, 'buyer'),
+      refund: refundSummary(tx, 'buyer', refundStates.get(tx.id)),
     })));
   }),
 );
@@ -616,7 +618,7 @@ router.get(
       amountDue: tx.finalAmount - tx.depositApplied,
       paymentDueAt: paymentDueAtOf(tx),
       status: tx.status,
-      paymentReference: tx.paymentReference ?? undefined,
+      paymentReference: paymentReferenceFor(tx, viewer),
       deliveryAddress: tx.deliveryAddress ?? undefined,
       deliveryPhone: tx.deliveryPhone ?? undefined,
       createdAt: tx.createdAt.toISOString(),
@@ -626,7 +628,7 @@ router.get(
       disputeReason: tx.dispute?.reason,
       disputeResolutionNote: tx.dispute?.resolutionNote ?? undefined,
       payment: paymentInfo(tx, viewer),
-      refund: refundSummary(tx, viewer),
+      refund: refundSummary(tx, viewer, (await refundStatesOf(prisma, [tx])).get(tx.id)),
     });
   }),
 );

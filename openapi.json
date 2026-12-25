@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BidVault API",
-    "version": "14.6.1",
+    "version": "14.7.0",
     "description": "Auction platform API. Generated from the Zod schemas the server actually validates and serves — see backend/src/openapi. Do not hand-edit openapi.json.\n\nEvery route is rate limited to 300 requests per minute per client address and answers 429 with the standard `RateLimit` headers (draft-8) once that is exceeded. Routes that carry a tighter limit of their own declare 429 individually.\n\nEvery response, errors included, carries `Cache-Control: no-store`: what this API returns is about the signed-in caller (and the sign-in routes return the tokens themselves), so it is not meant to be stored by any cache."
   },
   "servers": [
@@ -7618,7 +7618,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Bidder deposits that could not be sent back and need an admin, oldest first",
+        "summary": "Safepay payments, for a deposit or a sale, that could not be sent back and need an admin, oldest first",
         "responses": {
           "200": {
             "description": "Returns that need an admin",
@@ -7689,7 +7689,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Puts a stuck deposit return back in line; the worker tries it within a minute. Audited",
+        "summary": "Puts a stuck return back in line; the worker tries it within a minute. Audited",
         "parameters": [
           {
             "in": "path",
@@ -7792,7 +7792,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Records that the admin returned a stuck deposit by hand, and tells the bidder. Audited",
+        "summary": "Records that the admin returned a stuck payment by hand, and tells whoever paid it. Audited",
         "parameters": [
           {
             "in": "path",
@@ -11680,6 +11680,12 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "state": {
+            "$ref": "#/components/schemas/RefundState"
+          },
+          "depositState": {
+            "$ref": "#/components/schemas/RefundState"
+          },
           "reason": {
             "$ref": "#/components/schemas/RefundReason"
           },
@@ -11714,6 +11720,14 @@
           "amount"
         ],
         "additionalProperties": false
+      },
+      "RefundState": {
+        "type": "string",
+        "enum": [
+          "ON_ITS_WAY",
+          "SENT",
+          "DELAYED"
+        ]
       },
       "RefundReason": {
         "type": "string",
@@ -13344,7 +13358,8 @@
           "CARD",
           "JAZZCASH",
           "EASYPAISA",
-          "BANK_TRANSFER"
+          "BANK_TRANSFER",
+          "SAFEPAY"
         ]
       },
       "SellerStats": {
@@ -13748,7 +13763,10 @@
           "DEPOSIT_RETURNING",
           "DEPOSIT_RETURNED",
           "DEPOSIT_FORFEITED",
-          "DEPOSIT_NEEDS_ADMIN"
+          "DEPOSIT_NEEDS_ADMIN",
+          "PAYMENT_RETURNING",
+          "PAYMENT_RETURNED",
+          "PAYMENT_NEEDS_ADMIN"
         ]
       },
       "NotificationRead": {
@@ -14271,6 +14289,13 @@
       "StuckDepositReturn": {
         "type": "object",
         "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "DEPOSIT",
+              "SALE"
+            ]
+          },
           "paymentId": {
             "type": "string"
           },
@@ -14309,6 +14334,7 @@
           }
         },
         "required": [
+          "kind",
           "paymentId",
           "auctionId",
           "auctionTitle",
